@@ -5,12 +5,12 @@ It stands alone, and it is also the 3D of [just_game_engine](https://pub.dev/pac
 ## Features
 
 - `gpu.dart`: a GPU layer over Flutter GPU (`GpuDevice`), with a null device for tests and headless runs.
-- `assets.dart`: glTF 2.0 loading (`.glb` and `.gltf`) into `ModelData`, and meshes made in code (`MeshBuilder`).
-- `renderer.dart`: `Renderer3D`, a forward renderer with physically based materials, lights, two cascades of sun shadows, skinned meshes, a sky or skybox, image-based light, fog, bloom, HDR, MSAA or FXAA, dynamic resolution and instancing.
-- Model import: settings beside a model (scale, texture size, material changes) and a cooked copy (`.jmodel`) a game loads with no glTF parsing or image decoding.
+- `assets.dart`: glTF 2.0 loading (`.glb` and `.gltf`) into `ModelData`, a model's clip names read from its JSON alone (`modelClipNamesOf`), and meshes made in code (`MeshBuilder`).
+- `renderer.dart`: `Renderer3D`, a forward renderer with physically based materials, lights, two cascades of sun shadows, skinned meshes, a sky or skybox, image-based light, fog, bloom, HDR, MSAA or FXAA and instancing; `DynamicResolution`, which picks a render scale from frame times for the caller to apply.
+- Model import: settings beside a model (scale, texture size, material changes) and a cooked copy (`.jmodel`) a game loads with no glTF parsing or image decoding. Its stamp covers the model, every file it refers to, the settings and the cooker's version, so a tool can tell when to cook it again.
 - Animation: glTF skins and clips (linear, step and cubic-spline keys), sampled into a `PosedModel`'s pose and blended.
-- `Scene3DView`: a widget that draws a `RenderScene` from a camera every frame, or says why it can't.
-- `testing.dart`: GPU test helpers and `GlbWriter` for generated fixtures.
+- `Scene3DView` (in `renderer.dart`): a widget that draws a `Render3DScene` from a camera every frame, or says why it can't.
+- `testing.dart`: GPU test helpers. `fixtures.dart`: `GlbWriter` and ready-made skinned models (`skinnedBarGlb`, `mannequinGlb`), in pure Dart so a tool can `dart run` them.
 
 See `example/` for models, walking characters, lights, shadows and a sky, drawn by a `Scene3DView` from an orbiting camera.
 
@@ -108,17 +108,17 @@ Future<void> main() async {
 
   // 2. A scene, in the renderer's axes (+Y down, metres), with a model:
   //    glTF 2.0 (.glb, or .gltf with its files fetched by `fetch`).
-  final scene = RenderScene();
+  final scene = Render3DScene();
   if (renderer != null) {
     final asset = await rootBundle.load('assets/models/crate.glb');
     final bytes = asset.buffer.asUint8List(asset.offsetInBytes, asset.lengthInBytes);
     final crate = await renderer.uploader.upload(await loadModelData(bytes, name: 'crate.glb'));
     scene.addModel(crate, Matrix4.identity());
-    scene.lights.add(PunctualLight(type: LightType.point, position: Vector3(0, -2, -1)));
+    scene.lights.add(Punctual3DLight(kind: Light3DKind.point, position: Vector3(0, -2, -1)));
   }
 
   // 3. A camera, and a widget that draws the scene from it every frame.
-  final camera = RenderView()..lookAt(Vector3(0, -2, -6), Vector3.zero());
+  final camera = Render3DView()..lookAt(Vector3(0, -2, -6), Vector3.zero());
   runApp(MaterialApp(
     home: Scene3DView(
       renderer: renderer,
@@ -133,11 +133,11 @@ Future<void> main() async {
 }
 ```
 
-`Scene3DView` fills the space it is given, sizes the camera's image from it (`renderScale: 0.75` renders fewer pixels) and, with `fieldOfView`, sets a perspective projection for its aspect ratio. Without a renderer it shows the reason; if drawing fails it stops and says why. `animate: false` draws only when the widget is rebuilt.
+`Scene3DView` fills the space it is given, sizes the camera's image from it (`renderScale: 0.75` renders fewer pixels) and, with `fieldOfView`, sets a perspective projection for its aspect ratio. While the GPU is behind (`renderer.isBusy`: `maxFramesInFlight` frames not yet drawn) it skips a frame and shows the last image again. Without a renderer it shows the reason; if drawing fails it stops and says why. `animate: false` draws only when the widget is rebuilt.
 
-`Renderer3D.render` culls, batches identical meshes into instanced draws, lights with a sun, up to 8 point/spot lights and a hemisphere ambient, draws a gradient sky, and tonemaps HDR into the surface (4x MSAA where the device supports it). `renderer.stats` tells what the last frame did. To draw into a canvas yourself instead, render into a `GpuSurface` (`renderer.device.createSurface`) and paint its `image`: each read hands out a new `ui.Image`, so dispose it once drawn.
+`Renderer3D.render` culls, batches identical meshes into instanced draws, lights with a sun, up to 8 point/spot lights and a hemisphere ambient, draws a gradient sky, and tonemaps HDR into the surface (4x MSAA where the device supports it). `renderer.stats` tells what the last frame did. To draw into a canvas yourself instead, render into a `GpuSurface` (`renderer.device.createSurface`) and paint its `image`: each read hands out a new `ui.Image`, so dispose it once drawn. Drawing several views a frame (an editor's panes), pass each `render` the frame's number (`frame:`), so the intermediate targets are kept by displayed frames, not by views.
 
-Flutter's `package:flutter/rendering.dart` has a `RenderView` of its own. `material.dart` and `widgets.dart` don't export it; if you import the rendering library, hide it there.
+The camera is a `Render3DView`; nothing here is called `RenderView`, so `package:flutter/rendering.dart` can be imported beside this package.
 
 ### Animated characters
 
@@ -158,28 +158,28 @@ Skinned meshes sharing a model draw as one instanced draw, their palettes in a f
 
 ### Meshes made in code
 
-`MeshBuilder` builds a `ShapeMesh` a triangle, quad, box or lathe at a time; upload it and draw it with a material made in code:
+`MeshBuilder` builds a `Shape3DMesh` a triangle, quad, box or lathe at a time; upload it and draw it with a material made in code:
 
 ```dart
 final mesh = (MeshBuilder()..box(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5)).build();
 scene.instances.add(MeshInstance(
   renderer.uploader.uploadPrimitive(mesh.toPrimitive()),
-  renderer.uploader.material(const MaterialData(baseColor: (1.0, 0.2, 0.2, 1.0), roughness: 0.6)),
+  renderer.uploader.material(const Material3DData(baseColor: (1.0, 0.2, 0.2, 1.0), roughness: 0.6)),
   Matrix4.identity(),
 ));
 ```
 
 ### In a just_game_engine game
 
-just_game_engine (2.0.0 and later) draws its 3D scenes with this package: give the engine `EngineConfig(graphics3D: Graphics3D())` (`package:just_game_engine/graphics_3d.dart`) and its Model, Light, Environment and shape components are saved, loaded and drawn from the engine's camera. See just_game_engine's README.
+just_game_engine (2.0.0 and later) draws its 3D scenes with this package: give the engine `EngineConfig(services: [Graphics3D()])` (`package:just_game_engine/just_game_engine_3d.dart`) and its Model, Light, Environment and shape components are saved, loaded and drawn from the engine's camera. See just_game_engine's README.
 
 ## What works today, and what doesn't yet
 
-- **Models:** static glTF 2.0 — meshes, node hierarchies, metallic-roughness materials with every map, alpha mask and blend, double-sided, vertex colours, `KHR_texture_transform`, `KHR_materials_unlit`, `KHR_materials_emissive_strength`, `KHR_mesh_quantization`, `KHR_lights_punctual`, sparse accessors.
+- **Models:** static glTF 2.0 — meshes, node hierarchies, metallic-roughness materials with every map, alpha mask and blend, double-sided, vertex colours, `KHR_texture_transform`, `KHR_materials_unlit`, `KHR_materials_emissive_strength`, `KHR_mesh_quantization`, `KHR_lights_punctual`, sparse accessors. Textures keep straight alpha, as glTF authors them. Mirrored placements (a negative scale) draw the right way out.
 - **Animation:** skins and glTF clips; poses blend for crossfades. Joint palettes go in one float texture (any joint count, and characters sharing a mesh are one draw); on devices without float textures they go in uniform blocks, up to 64 joints and one draw per character. Morph targets are not played yet.
-- **Shadows:** the sun casts two cascades of 2048² shadow maps over the first 40 m in front of the camera (`renderer.shadows`), filtered 3×3.
-- **Look:** image-based light from the gradient sky or an `.hdr` skybox (prefiltered reflections, spherical-harmonic ambient), fog, bloom, FXAA, dynamic resolution.
-- **Not yet:** files that require Draco, meshopt or KTX2 textures (refused with a message saying so), compressed cooked textures (ETC2/ASTC), and morph targets.
+- **Shadows:** the sun casts two cascades of 2048² shadow maps over the first 40 m in front of the camera (`renderer.shadows`), filtered 3×3. Alpha-masked casters (leaves, fences) are cut out in them as they are drawn.
+- **Look:** image-based light from the gradient sky or an `.hdr` skybox (prefiltered reflections, spherical-harmonic ambient), fog, bloom, FXAA; `DynamicResolution` for the caller's render scale.
+- **Not yet:** files that require Draco, meshopt or KTX2 textures (refused with a message saying so), compressed cooked textures (ETC2/ASTC), morph targets, a second UV set and more than four joint influences per vertex (the last two load with a warning in `ModelData.warnings`).
 - **Phones:** every draw call costs tens of microseconds on Android's Vulkan driver (about 40 us for a bare draw and 60 for a lit one on a Pixel 8), so keep a mobile scene to roughly 100 draws: instancing merges copies of one mesh and material, and `renderer.stats.drawCalls` counts them.
 - **Web:** no 3D drawing (see Platform support).
 

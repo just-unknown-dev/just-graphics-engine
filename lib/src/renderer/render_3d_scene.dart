@@ -1,0 +1,150 @@
+import 'package:just_dart/just_dart.dart';
+
+import 'gpu_model.dart';
+import 'instance_batch.dart';
+import 'lighting_3d.dart';
+import 'overlay_draw.dart';
+import 'posed_model.dart';
+import 'skinning.dart';
+
+/// glTF is +Y up; the engine is +Y down with +Z into the screen. A 180°
+/// turn about X takes one to the other. It is a rotation, not a mirror, so
+/// triangle winding is kept.
+///
+/// Shared by every caller and read-only: multiply by it or copy it, never
+/// change it in place (`gltfToEngine.scale(…)` would move every model
+/// placed after).
+final Matrix4 gltfToEngine = Matrix4.diagonal3Values(1, -1, -1);
+
+/// One primitive drawn somewhere in the world.
+final class MeshInstance {
+  /// [primitive] with [material], placed by [world].
+  MeshInstance(GpuPrimitive primitive, this.material, Matrix4 world)
+    : _primitive = primitive {
+    this.world.setFrom(world);
+  }
+
+  /// What is drawn. A shape whose sizes change is given another.
+  GpuPrimitive get primitive => _primitive;
+  set primitive(GpuPrimitive value) {
+    if (identical(value, _primitive)) return;
+    _primitive = value;
+    _boundsStale = true;
+  }
+
+  GpuPrimitive _primitive;
+
+  /// How it looks. A shape whose look changes is given another.
+  GpuMaterial material;
+
+  /// World from local.
+  final Matrix4 world = Matrix4.identity();
+
+  /// Drawn at all.
+  bool visible = true;
+
+  /// Casts shadows.
+  bool castShadows = true;
+
+  /// The node of its model that placed it, or -1.
+  int node = -1;
+
+  /// A skinned instance's posed palette: when set (and the primitive is
+  /// skinned) it is drawn skinned.
+  SkinPalette? skin;
+
+  /// Its bounds in its own space when they are not its primitive's (a
+  /// posed skin's reach); null uses the primitive's.
+  Aabb3? localBounds;
+
+  final Aabb3 _bounds = Aabb3();
+  bool _boundsStale = true;
+
+  /// Moves the instance.
+  void setWorld(Matrix4 m) {
+    world.setFrom(m);
+    _boundsStale = true;
+  }
+
+  /// [world] was changed in place: recompute bounds.
+  void markMoved() => _boundsStale = true;
+
+  /// World-space bounds.
+  Aabb3 get bounds {
+    if (_boundsStale) {
+      (localBounds ?? primitive.bounds).transformInto(world, _bounds);
+      _boundsStale = false;
+    }
+    return _bounds;
+  }
+}
+
+/// Everything the renderer draws in one view.
+final class Render3DScene {
+  /// Mesh instances.
+  final List<MeshInstance> instances = [];
+
+  /// Many copies of a mesh each, drawn in a call each: grass, tiles.
+  final List<InstanceBatch> batches = [];
+
+  /// Lines drawn over everything else: a selection's highlight.
+  final List<OverlayDraw> overlays = [];
+
+  /// The sun.
+  final Directional3DLight sun = Directional3DLight();
+
+  /// Point and spot lights (the 8 that matter most to a frame are used).
+  final List<Punctual3DLight> lights = [];
+
+  /// Sky and ambient.
+  final Environment environment = Environment();
+
+  /// Adds an instance for every primitive of every mesh node of [model],
+  /// placed at [worldFromModel] (engine world from the model's root). glTF
+  /// axes are converted to the engine's unless [correctAxes] is false.
+  ///
+  /// With [posed], the instances follow its pose (see
+  /// [PosedModel.place]) and skinned primitives are drawn skinned;
+  /// without, the model shows its rest pose and skins their bind pose.
+  List<MeshInstance> addModel(
+    GpuModel model,
+    Matrix4 worldFromModel, {
+    bool correctAxes = true,
+    PosedModel? posed,
+  }) {
+    final added = <MeshInstance>[];
+    final root = correctAxes
+        ? worldFromModel.multiplied(gltfToEngine)
+        : Matrix4.copy(worldFromModel);
+    final skins = model.data.skins.length;
+    model.data.forEachNode((node, modelFromNode) {
+      final data = model.data.nodes[node];
+      final mesh = data.mesh;
+      if (mesh == null || mesh >= model.meshes.length) return;
+      final skin = data.skin != null && data.skin! < skins ? data.skin : null;
+      // A skinned mesh is placed by its joints, not by its node.
+      final world = skin != null
+          ? Matrix4.copy(root)
+          : root.multiplied(modelFromNode);
+      for (final primitive in model.meshes[mesh]) {
+        final instance = MeshInstance(
+          primitive,
+          model.materialOf(primitive),
+          world,
+        )..node = node;
+        if (posed != null && skin != null && primitive.skin != null) {
+          instance
+            ..skin = posed.palettes[skin]
+            ..localBounds = posed.skinBounds[skin];
+        }
+        added.add(instance);
+      }
+    });
+    instances.addAll(added);
+    if (posed != null) {
+      posed.instances.addAll(added);
+      posed.place(root);
+    }
+    return added;
+  }
+}

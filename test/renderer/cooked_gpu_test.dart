@@ -19,8 +19,14 @@ const _size = 48;
 Future<Uint8List> _png() async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder);
-  canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 32, 32), ui.Paint()..color = const ui.Color(0xFFE04020));
-  canvas.drawRect(const ui.Rect.fromLTWH(0, 0, 16, 32), ui.Paint()..color = const ui.Color(0xFF20A0E0));
+  canvas.drawRect(
+    const ui.Rect.fromLTWH(0, 0, 32, 32),
+    ui.Paint()..color = const ui.Color(0xFFE04020),
+  );
+  canvas.drawRect(
+    const ui.Rect.fromLTWH(0, 0, 16, 32),
+    ui.Paint()..color = const ui.Color(0xFF20A0E0),
+  );
   final image = await recorder.endRecording().toImage(32, 32);
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
@@ -33,18 +39,26 @@ Uint8List _quad(Uint8List png) {
   final mesh = w.addMesh([
     {
       'attributes': {
-        'POSITION': w.addFloats([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 'VEC3', withBounds: true),
+        'POSITION': w.addFloats(
+          [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0],
+          'VEC3',
+          withBounds: true,
+        ),
         'TEXCOORD_0': w.addFloats([0, 1, 1, 1, 1, 0, 0, 0], 'VEC2'),
       },
       'indices': w.addInts([0, 1, 2, 0, 2, 3], 'SCALAR', 5123, indices: true),
       'material': w.addMaterial({
-        'pbrMetallicRoughness': {'baseColorTexture': {'index': texture}},
+        'pbrMetallicRoughness': {
+          'baseColorTexture': {'index': texture},
+        },
         'extensions': {'KHR_materials_unlit': <String, dynamic>{}},
         'doubleSided': true,
       }),
     },
   ]);
-  w.setScene([w.addNode({'mesh': mesh})]);
+  w.setScene([
+    w.addNode({'mesh': mesh}),
+  ]);
   return w.toGlb();
 }
 
@@ -59,8 +73,13 @@ void main() {
 
     Future<RgbaPixels> draw(ModelData data) async {
       final model = await renderer.uploader.upload(data);
-      final scene = RenderScene()..addModel(model, Matrix4.translationValues(0, 0, 3), correctAxes: false);
-      final view = RenderView()
+      final scene = Render3DScene()
+        ..addModel(
+          model,
+          Matrix4.translationValues(0, 0, 3),
+          correctAxes: false,
+        );
+      final view = Render3DView()
         ..width = _size
         ..height = _size;
       view.lookAt(Vector3.zero(), Vector3(0, 0, 1));
@@ -71,11 +90,17 @@ void main() {
     }
 
     final plain = await draw(await loadModelData(source, name: 'quad'));
-    final cooked = await draw(CookedModel.read((await cookModel(source, name: 'quad')).bytes));
+    final cooked = await draw(
+      CookedModel.read((await cookModel(source, name: 'quad')).bytes),
+    );
     for (final (x, y) in [(0.3, 0.5), (0.7, 0.5), (0.5, 0.2)]) {
       final a = plain.atFraction(x, y), b = cooked.atFraction(x, y);
       for (var c = 0; c < 3; c++) {
-        expect((a[c] - b[c]).abs(), lessThanOrEqualTo(3), reason: '($x, $y) channel $c: $a vs $b');
+        expect(
+          (a[c] - b[c]).abs(),
+          lessThanOrEqualTo(3),
+          reason: '($x, $y) channel $c: $a vs $b',
+        );
       }
     }
     // The two halves differ: the texture is there, not a flat colour.

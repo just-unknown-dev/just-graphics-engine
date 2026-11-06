@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'cooked_model.dart';
 import 'model_data.dart';
-import 'model_import.dart';
+import 'model_import_settings.dart';
 import 'model_loader.dart';
 import 'texture_decode.dart';
 
@@ -30,21 +30,44 @@ final class CookedResult {
   final String stamp;
 }
 
-/// A short fingerprint of [source] and [settings]: a cooked model made
-/// from both carries it ([CookedModel.stampOf]), so a tool can tell when
-/// it needs cooking again.
-String cookStamp(Uint8List source, ModelImportSettings settings) {
-  // FNV-1a, 32 bits, over the file and the settings as saved.
+/// The version of what [cookModel] makes. Bumped with every change to
+/// cooking (how textures are decoded, what the cooked file holds), so a
+/// model cooked before has another [cookStamp] and is cooked again.
+///
+/// 2: textures keep straight alpha; materials keep their UV mode and
+/// layers.
+const int cookerVersion = 2;
+
+/// A short fingerprint of what a cooked model is made from: the model file
+/// [source], every file it refers to ([files]: a `.gltf`'s buffers and
+/// images, by the paths [modelFilesOf] lists), its [settings] and the
+/// [cookerVersion]. A cooked model carries it ([CookedModel.stampOf]), so a
+/// tool can tell when it needs cooking again: a texture repainted, a
+/// buffer exported again or the cooker changed, as well as the file or its
+/// settings. The same on every platform, the web included.
+String cookStamp(
+  Uint8List source,
+  ModelImportSettings settings, {
+  Map<String, Uint8List> files = const {},
+}) {
+  // FNV-1a, 32 bits. The multiply by the FNV prime (2^24 + 0x193) is split
+  // so no product passes 2^53: exact where integers are doubles (the web).
   var h = 0x811C9DC5;
   void eat(List<int> bytes) {
     for (final b in bytes) {
       h ^= b;
-      h = (h * 0x01000193) & 0xFFFFFFFF;
+      h = (h * 0x193 + ((h << 24) & 0xFFFFFFFF)) & 0xFFFFFFFF;
     }
   }
 
   eat(source);
+  for (final path in files.keys.toList()..sort()) {
+    eat(utf8.encode(path));
+    eat(const [0]);
+    eat(files[path]!);
+  }
   eat(utf8.encode(jsonEncode(settings.toJson())));
+  eat(utf8.encode('cooker $cookerVersion'));
   return '${source.length.toRadixString(16)}-${h.toRadixString(16).padLeft(8, '0')}';
 }
 
@@ -53,7 +76,8 @@ String cookStamp(Uint8List source, ModelImportSettings settings) {
 /// materials changed, every texture decoded, shrunk to
 /// [ModelImportSettings.maxTextureSize] and given its mip levels (sRGB
 /// averaged for colour maps, linear for data maps). The result loads with
-/// no glTF parsing and no image decoding.
+/// no glTF parsing and no image decoding, and is stamped ([cookStamp]) with
+/// every file it was made from.
 ///
 /// Decodes images with Flutter: run it on the main isolate.
 Future<CookedResult> cookModel(
@@ -62,8 +86,16 @@ Future<CookedResult> cookModel(
   ModelFetch? fetch,
   ModelImportSettings settings = const ModelImportSettings(),
 }) async {
+  // What the model refers to, as read: the stamp covers it.
+  final files = <String, Uint8List>{};
   final data = settings.apply(
-    await loadModelData(source, name: name, fetch: fetch),
+    await loadModelData(
+      source,
+      name: name,
+      fetch: fetch == null
+          ? null
+          : (path) async => files[path] = await fetch(path),
+    ),
   );
   final warnings = <String>[];
   if (settings.textureCompression != TextureCompression.none) {
@@ -74,12 +106,12 @@ Future<CookedResult> cookModel(
   }
 
   // Which images are colour (sRGB) and which hold data.
-  final colour = <int>{}, plain = <int>{};
+  final color = <int>{}, plain = <int>{};
   void use(TextureRef? ref, {required bool srgb}) {
     if (ref == null || ref.texture >= data.textures.length) return;
     final image = data.textures[ref.texture].image;
     if (image == null) return;
-    (srgb ? colour : plain).add(image);
+    (srgb ? color : plain).add(image);
   }
 
   for (final m in data.materials) {
@@ -94,18 +126,18 @@ Future<CookedResult> cookModel(
   final images = <ImageData>[];
   for (var i = 0; i < data.images.length; i++) {
     final image = data.images[i];
-    if (image.bytes.isEmpty || (!colour.contains(i) && !plain.contains(i))) {
+    if (image.bytes.isEmpty || (!color.contains(i) && !plain.contains(i))) {
       // Unused, or nothing to decode: kept as it is (unused: dropped).
       images.add(ImageData(Uint8List(0), image.mimeType, image.name));
       continue;
     }
-    final srgb = colour.contains(i);
+    final srgb = color.contains(i);
     if (srgb && plain.contains(i)) {
       warnings.add(
         'Image ${image.name ?? i} is both a colour and a data map; its levels are averaged as colour.',
       );
     }
-    RgbaImage top;
+    final RgbaImage top;
     try {
       top = await decodeImage(image.bytes);
     } on Object catch (error) {
@@ -115,17 +147,20 @@ Future<CookedResult> cookModel(
       images.add(ImageData(Uint8List(0), image.mimeType, image.name));
       continue;
     }
-    final limit = settings.maxTextureSize;
-    if (limit > 0 && (top.width > limit || top.height > limit)) {
-      final was = '${top.width}×${top.height}';
-      while (top.width > limit || top.height > limit) {
-        top = halve(top, srgb: srgb);
-      }
+    // Shrunk to the limit and mipped in a background isolate.
+    final levels = await buildMips(
+      top,
+      srgb: srgb,
+      maxLevels: settings.mipmaps ? null : 1,
+      maxSize: settings.maxTextureSize,
+    );
+    final first = levels.first;
+    if (first.width != top.width || first.height != top.height) {
       warnings.add(
-        'Image ${image.name ?? i} shrunk from $was to ${top.width}×${top.height}.',
+        'Image ${image.name ?? i} shrunk from ${top.width}×${top.height} to '
+        '${first.width}×${first.height}.',
       );
     }
-    final levels = settings.mipmaps ? await buildMips(top, srgb: srgb) : [top];
     for (final l in levels) {
       textureBytes += l.pixels.length;
     }
@@ -140,7 +175,7 @@ Future<CookedResult> cookModel(
     );
   }
 
-  final stamp = cookStamp(source, settings);
+  final stamp = cookStamp(source, settings, files: files);
   final cooked = ModelData(
     name: data.name,
     meshes: data.meshes,

@@ -1,26 +1,21 @@
 import 'package:flutter_gpu/gpu.dart' as gpu;
+import 'package:meta/meta.dart';
 
 /// Where `hook/build.dart` writes compiled shader bundles, relative to the
 /// package root.
+@internal
 const String kShaderBundleDir = 'build/shaderbundles';
 
-final Map<String, Future<gpu.ShaderLibrary>> _libraries = {};
-
 /// Loads this package's shader bundle [fileName] (for example
-/// `gltf.shaderbundle`) once and caches it.
+/// `core.shaderbundle`). It keeps nothing: the device that asks caches the
+/// library (`GpuDevice.loadShaderLibrary`).
 ///
 /// An app that depends on this package sees the bundle under
 /// `packages/just_graphics_engine/…`; the package's own tests and tools run
 /// it as the root app, where the same asset has no `packages/` prefix. Both
 /// keys are tried, the dependency key first.
-Future<gpu.ShaderLibrary> loadShaderBundle(String fileName) {
-  return _libraries[fileName] ??= _load(fileName).catchError((Object e) {
-    _libraries.remove(fileName);
-    throw e;
-  });
-}
-
-Future<gpu.ShaderLibrary> _load(String fileName) async {
+@internal
+Future<gpu.ShaderLibrary> loadShaderBundle(String fileName) async {
   final keys = [
     'packages/just_graphics_engine/$kShaderBundleDir/$fileName',
     '$kShaderBundleDir/$fileName',

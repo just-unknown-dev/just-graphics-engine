@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
 
-import '../gpu/device.dart';
 import 'gpu_model.dart';
 
 /// Floats per instance in a batch's buffer: a model matrix, then a normal
@@ -15,7 +14,8 @@ const int kBatchInstanceFloats = 28;
 /// whole by its [bounds] and keeps its instances on the GPU between frames,
 /// uploaded again only when they change ([setInstances]).
 ///
-/// Opaque materials only: a batch is never sorted back to front.
+/// Opaque and alpha-masked materials only: a batch is never sorted back to
+/// front. Its instances are all mirrored ([mirrored]) or none are.
 final class InstanceBatch {
   /// [primitive] in [material], with no instances yet.
   InstanceBatch(this.primitive, this.material);
@@ -42,6 +42,7 @@ final class InstanceBatch {
   Float32List _data = Float32List(0);
   int _count = 0;
   int _revision = 0;
+  bool _mirrored = false;
 
   /// Instances held.
   int get count => _count;
@@ -51,11 +52,14 @@ final class InstanceBatch {
   int get revision => _revision;
 
   /// The instances' data, [kBatchInstanceFloats] floats each.
-  Float32List get data => Float32List.sublistView(_data, 0, _count * kBatchInstanceFloats);
+  Float32List get data =>
+      Float32List.sublistView(_data, 0, _count * kBatchInstanceFloats);
 
-  /// Where the renderer keeps the uploaded data, and of which revision.
-  GpuBuffer? buffer;
-  int uploaded = -1;
+  /// Whether its instances are mirrored (scaled by a negative amount along
+  /// one axis, or three): their triangles wind the other way, so the
+  /// renderer turns which faces it culls. A batch must not mix mirrored and
+  /// unmirrored instances; mixed, it follows its first.
+  bool get mirrored => _mirrored;
 
   final Aabb3 _one = Aabb3();
 
@@ -71,7 +75,19 @@ final class InstanceBatch {
       bounds.addBox(_one);
     }
     _count = worlds.length;
+    _mirrored = worlds.isNotEmpty && isMirrored(worlds.first);
     _revision++;
+  }
+
+  /// Whether [m] mirrors what it places: the determinant of its upper 3×3
+  /// is negative.
+  static bool isMirrored(Matrix4 m) {
+    final s = m.storage;
+    final det =
+        s[0] * (s[5] * s[10] - s[6] * s[9]) -
+        s[4] * (s[1] * s[10] - s[2] * s[9]) +
+        s[8] * (s[1] * s[6] - s[2] * s[5]);
+    return det < 0;
   }
 
   /// Writes [m] and its normal matrix (the inverse transpose of its upper
@@ -102,47 +118,4 @@ final class InstanceBatch {
     out[o + 26] = c22 * inv;
     out[o + 27] = 0;
   }
-}
-
-/// Lines drawn over the scene: a primitive's edges where [world] puts it,
-/// in [color] — a selection's highlight, a wireframe.
-///
-/// Needs the edges the uploader keeps when asked (`ModelUploader.keepEdges`);
-/// a primitive without them is skipped.
-final class OverlayDraw {
-  /// [primitive]'s edges, placed by [world], in [color] (straight RGBA).
-  OverlayDraw(
-    this.primitive,
-    Matrix4 world, {
-    this.color = const (1.0, 0.6, 0.1, 1.0),
-    this.xray = false,
-  }) {
-    this.world.setFrom(world);
-  }
-
-  /// Whose edges.
-  final GpuPrimitive primitive;
-
-  /// World from local.
-  final Matrix4 world = Matrix4.identity();
-
-  /// Straight RGBA.
-  final (double, double, double, double) color;
-
-  /// Drawn through whatever is in front of it, as well as where seen.
-  final bool xray;
-}
-
-/// How the renderer draws the scene: as it looks, flat-lit to read shapes
-/// by, or as lines only.
-enum RenderViewMode {
-  /// Lit, shadowed, as the game draws it.
-  lit,
-
-  /// Colours only, shaded a little by facing so shapes read: no lights or
-  /// shadows.
-  unlit,
-
-  /// Every edge, nothing filled.
-  wireframe,
 }

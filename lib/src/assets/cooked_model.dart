@@ -12,19 +12,37 @@ import 'model_data.dart';
 /// Layout (little-endian): `JMDL`, the format version (u32), a JSON header
 /// (u32 length, UTF-8, padded to 4 bytes), then the blobs it refers to by
 /// index (u32 count; each a u32 length and its bytes, padded to 4).
+///
+/// Format 2 stores textures with straight alpha (format 1 stored them
+/// premultiplied, darkening every texel that wasn't opaque) and a
+/// material's UV mode and layers. Only the current format is read: a model
+/// cooked by another version is loaded from its file instead, and cooked
+/// again.
 abstract final class CookedModel {
-  /// The format version written.
-  static const int version = 1;
+  /// The format version written, and the only one read.
+  static const int version = 2;
 
   static const List<int> _magic = [0x4A, 0x4D, 0x44, 0x4C]; // JMDL
 
-  /// Whether [bytes] start like a cooked model.
-  static bool isCooked(Uint8List bytes) =>
+  /// Whether [bytes] start like a cooked model of any version.
+  static bool _isJmodel(Uint8List bytes) =>
       bytes.length >= 8 &&
       bytes[0] == _magic[0] &&
       bytes[1] == _magic[1] &&
       bytes[2] == _magic[2] &&
       bytes[3] == _magic[3];
+
+  /// The format version [bytes] were cooked in, or null when they are no
+  /// cooked model.
+  static int? versionOf(Uint8List bytes) => _isJmodel(bytes)
+      ? ByteData.sublistView(bytes).getUint32(4, Endian.little)
+      : null;
+
+  /// Whether [bytes] are a cooked model this version reads: `JMDL` in
+  /// format [version]. One cooked by an older version (format 1, whose
+  /// textures were stored premultiplied) or a newer one is not: load the
+  /// model file itself, and cook it again.
+  static bool isCooked(Uint8List bytes) => versionOf(bytes) == version;
 
   /// [data] as a cooked file, carrying [stamp] (what it was cooked from;
   /// see [stampOf]). Images with [ImageData.levels] are stored as those
@@ -102,6 +120,14 @@ abstract final class CookedModel {
             'ac': m.alphaCutoff,
             'ds': m.doubleSided,
             'ul': m.unlit,
+            'uvm': m.uvMode.name,
+            'lay': m.layered,
+            'lt': [
+              m.layerTiling.$1,
+              m.layerTiling.$2,
+              m.layerTiling.$3,
+              m.layerTiling.$4,
+            ],
           },
       ],
       'textures': [
@@ -147,7 +173,7 @@ abstract final class CookedModel {
       'lights': [
         for (final l in data.lights)
           {
-            'type': l.type.name,
+            'type': l.kind.name,
             'name': l.name,
             'color': [l.color.$1, l.color.$2, l.color.$3],
             'intensity': l.intensity,
@@ -209,8 +235,9 @@ abstract final class CookedModel {
     return out;
   }
 
-  /// The stamp [bytes] were cooked with, or null (not a cooked model, or
-  /// cooked without one). Reads only the header.
+  /// The stamp [bytes] were cooked with, or null (not a cooked model this
+  /// version reads ([isCooked]), or cooked without one). Reads only the
+  /// header.
   static String? stampOf(Uint8List bytes) {
     if (!isCooked(bytes) || bytes.length < 12) return null;
     final view = ByteData.sublistView(bytes);
@@ -227,48 +254,66 @@ abstract final class CookedModel {
   }
 
   /// The model in the cooked file [bytes], named [name] for messages.
+  ///
+  /// Geometry, skins and animations are copied out of [bytes]; texture
+  /// levels are views into it, so once they are uploaded (and let go of:
+  /// `ModelUploader.upload` keeps none) nothing holds the file. Throws a
+  /// [FormatException] for a file that is no cooked model, was cooked by
+  /// another version, or is cut short.
   static ModelData read(Uint8List bytes, {String? name}) {
-    if (!isCooked(bytes)) {
+    final found = versionOf(bytes);
+    if (found == null) {
       throw FormatException('${name ?? 'This file'} is not a cooked model.');
     }
-    final view = ByteData.sublistView(bytes);
-    final found = view.getUint32(4, Endian.little);
-    if (found > version) {
+    if (found != version) {
       throw FormatException(
-        '${name ?? 'This model'} was cooked by a newer version (format $found; this reads $version). Cook it again.',
+        '${name ?? 'This model'} was cooked by '
+        '${found > version ? 'a newer' : 'an older'} version (format $found; '
+        'this reads $version). Cook it again.',
       );
     }
+    final view = ByteData.sublistView(bytes);
+    Never truncated() =>
+        throw FormatException('${name ?? 'This cooked model'} is cut short.');
     int padded(int n) => (n + 3) & ~3;
+    if (bytes.length < 12) truncated();
     final jsonLength = view.getUint32(8, Endian.little);
+    if (12 + jsonLength > bytes.length) truncated();
     final header =
         jsonDecode(
               utf8.decode(Uint8List.sublistView(bytes, 12, 12 + jsonLength)),
             )
             as Map<String, dynamic>;
     var at = 12 + padded(jsonLength);
+    if (at + 4 > bytes.length) truncated();
     final count = view.getUint32(at, Endian.little);
     at += 4;
     final blobs = <Uint8List>[];
     for (var i = 0; i < count; i++) {
+      if (at + 4 > bytes.length) truncated();
       final n = view.getUint32(at, Endian.little);
+      if (at + 4 + n > bytes.length) truncated();
       blobs.add(Uint8List.sublistView(bytes, at + 4, at + 4 + n));
       at += 4 + padded(n);
     }
+    Uint8List blob(int index) => index >= 0 && index < blobs.length
+        ? blobs[index]
+        : throw FormatException(
+            '${name ?? 'This cooked model'} names blob $index of '
+            '${blobs.length}.',
+          );
 
-    // Typed views need their start aligned; a copy when it isn't.
-    Uint8List aligned(int index) {
-      final b = blobs[index];
-      return b.offsetInBytes % 4 == 0 ? b : Uint8List.fromList(b);
-    }
+    // A copy: aligned for a typed view, and holding nothing of the file.
+    Uint8List copied(int index) => Uint8List.fromList(blob(index));
 
     Float32List floats(int index) {
-      final b = aligned(index);
-      return b.buffer.asFloat32List(b.offsetInBytes, b.lengthInBytes ~/ 4);
+      final b = copied(index);
+      return b.buffer.asFloat32List(0, b.lengthInBytes ~/ 4);
     }
 
     Uint32List uints(int index) {
-      final b = aligned(index);
-      return b.buffer.asUint32List(b.offsetInBytes, b.lengthInBytes ~/ 4);
+      final b = copied(index);
+      return b.buffer.asUint32List(0, b.lengthInBytes ~/ 4);
     }
 
     List<double> nums(Object? v) => [
@@ -324,7 +369,7 @@ abstract final class CookedModel {
         for (final m in maps(header['materials']))
           () {
             final bc = nums(m['bc']), em = nums(m['em']);
-            return MaterialData(
+            return Material3DData(
               name: m['name'] as String?,
               baseColor: (bc[0], bc[1], bc[2], bc[3]),
               baseColorTexture: ref(m['bct']),
@@ -342,6 +387,12 @@ abstract final class CookedModel {
               alphaCutoff: (m['ac'] as num).toDouble(),
               doubleSided: m['ds'] as bool,
               unlit: m['ul'] as bool,
+              uvMode: UvMode.values.byName(m['uvm'] as String),
+              layered: m['lay'] as bool,
+              layerTiling: switch (nums(m['lt'])) {
+                [final a, final b, final c, final d] => (a, b, c, d),
+                _ => const (1.0, 1.0, 1.0, 1.0),
+              },
             );
           }(),
       ],
@@ -369,12 +420,12 @@ abstract final class CookedModel {
                   image['name'] as String?,
                   levels: [
                     for (final l in image['levels'] as List)
-                      RgbaImage(l[0] as int, l[1] as int, blobs[l[2] as int]),
+                      RgbaImage(l[0] as int, l[1] as int, blob(l[2] as int)),
                   ],
                   levelsSrgb: image['srgb'] as bool? ?? true,
                 )
               : ImageData(
-                  blobs[image['bytes'] as int],
+                  blob(image['bytes'] as int),
                   image['mime'] as String?,
                   image['name'] as String?,
                 ),
@@ -402,8 +453,8 @@ abstract final class CookedModel {
         for (final l in maps(header['lights']))
           () {
             final c = nums(l['color']);
-            return LightData(
-              type: LightType.values.byName(l['type'] as String),
+            return Light3DData(
+              kind: Light3DKind.values.byName(l['type'] as String),
               name: l['name'] as String?,
               color: (c[0], c[1], c[2]),
               intensity: (l['intensity'] as num).toDouble(),

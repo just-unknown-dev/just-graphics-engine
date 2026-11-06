@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 // glTF accessor component types.
 const int _byte = 5120;
 const int _ubyte = 5121;
@@ -27,6 +29,8 @@ int _componentSize(int type) => switch (type) {
 
 /// Reads glTF accessors out of a file's buffers, following the spec's rules
 /// for component types, normalisation, strides and sparse substitution.
+/// An accessor that runs past its buffer view is a [FormatException].
+@internal
 final class AccessorReader {
   /// A reader over [json] whose buffers are [buffers], in buffer order.
   AccessorReader(this.json, this.buffers);
@@ -179,6 +183,15 @@ final class AccessorReader {
   }) {
     final size = _componentSize(componentType);
     final step = stride ?? size * width;
+    if (count > 0 &&
+        (offset < 0 ||
+            step <= 0 ||
+            offset + (count - 1) * step + width * size > view.lengthInBytes)) {
+      throw FormatException(
+        'An accessor of $count elements runs past its bufferView '
+        '(${view.lengthInBytes} bytes).',
+      );
+    }
     var o = 0;
     for (var e = 0; e < count; e++) {
       final base = offset + e * step;

@@ -7,12 +7,12 @@
 ///   device for tests).
 /// - `assets.dart`: glTF 2.0 loading into `ModelData`, cooked models,
 ///   environment maps and meshes built in code (`MeshBuilder`).
-/// - `renderer.dart`: the forward renderer ([Renderer3D], [RenderScene],
-///   [RenderView]).
-/// - [Scene3DView]: a widget that draws a [RenderScene] every frame.
+/// - `renderer.dart`: the forward renderer ([Renderer3D], [Render3DScene],
+///   [Render3DView]) and [Scene3DView], a widget that draws a
+///   [Render3DScene] every frame.
 ///
-/// `testing.dart` (not re-exported) has GPU test helpers and a glTF writer
-/// for fixtures.
+/// Not re-exported: `testing.dart` (GPU test helpers) and `fixtures.dart`
+/// (a glTF writer and ready-made models, in pure Dart for tools).
 ///
 /// ```dart
 /// String? reason;
@@ -23,23 +23,22 @@
 /// Impeller off, Android on OpenGL ES); [Scene3DView] then shows the reason.
 ///
 /// just_game_engine draws its 3D scenes with this package:
-/// `EngineConfig(graphics3D: Graphics3D())` there.
+/// `EngineConfig(services: [Graphics3D()])` there.
 library;
 
 export 'assets.dart';
 export 'gpu.dart';
 export 'renderer.dart';
-export 'src/widgets/scene_3d_view.dart';
 
 // The math types the renderer's signatures use, from just_dart.
 export 'package:just_dart/just_dart.dart'
     show
         Aabb3,
         Frustum,
-        JustMatrix4,
         Matrix4,
+        Matrix4Transforms,
         Plane,
         Quaternion,
-        Ray3,
+        Ray3D,
         Vector2,
         Vector3;

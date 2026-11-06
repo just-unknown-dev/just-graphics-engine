@@ -1,5 +1,5 @@
 // just_graphics_engine on its own, with no game engine: glTF models in a
-// RenderScene with a sun, a lamp and a sky, drawn by Scene3DView. A crate
+// Render3DScene with a sun, a lamp and a sky, drawn by Scene3DView. A crate
 // spins and two mannequins walk and idle. Drag to orbit, scroll to zoom.
 //
 // The runners turn Flutter GPU on (windows/runner/main.cpp,
@@ -28,7 +28,7 @@ final class Demo {
   Demo._(this.scene);
 
   /// What is drawn.
-  final RenderScene scene;
+  final Render3DScene scene;
 
   final List<_Mover> _movers = [];
 
@@ -50,7 +50,7 @@ final class Demo {
     final pillar = await model('pillar');
     final mannequin = await model('mannequin');
 
-    final demo = Demo._(RenderScene());
+    final demo = Demo._(Render3DScene());
     final scene = demo.scene;
     void place(GpuModel m, double x, double y, double z, {double yaw = 0}) =>
         scene.addModel(m, _placement(x, y, z, yaw, 1));
@@ -73,8 +73,8 @@ final class Demo {
       ..intensity = 3;
     scene.sun.direction.normalize();
     scene.lights.add(
-      PunctualLight(
-        type: LightType.point,
+      Punctual3DLight(
+        kind: Light3DKind.point,
         position: Vector3(0.4, -1.6, -0.6),
         color: (1.0, 0.45, 0.16),
         intensity: 12,
@@ -85,7 +85,7 @@ final class Demo {
   }
 
   void _add(
-    RenderScene scene,
+    Render3DScene scene,
     GpuModel model,
     String? clip,
     double x,
@@ -181,8 +181,8 @@ class _DemoAppState extends State<DemoApp> {
   // The camera circles this point (+Y is down).
   final Vector3 _target = Vector3(0, -0.8, 1.5);
   final Vector3 _eye = Vector3.zero();
-  final RenderView _camera = RenderView();
-  final RenderScene _empty = RenderScene();
+  final Render3DView _camera = Render3DView();
+  final Render3DScene _empty = Render3DScene();
   double _yaw = -0.5;
   double _pitch = -0.45;
   double _distance = 10;

@@ -62,7 +62,7 @@ final class ModelData {
   final List<MeshData> meshes;
 
   /// Materials, by glTF material index.
-  final List<MaterialData> materials;
+  final List<Material3DData> materials;
 
   /// Textures, by glTF texture index.
   final List<TextureData> textures;
@@ -77,7 +77,7 @@ final class ModelData {
   final List<int> roots;
 
   /// Lights (`KHR_lights_punctual`), by index.
-  final List<LightData> lights;
+  final List<Light3DData> lights;
 
   /// Bounds of every mesh instance in the scene, in model space (skinned
   /// meshes in their bind pose).
@@ -91,6 +91,27 @@ final class ModelData {
 
   /// Things the loader skipped or approximated, for the editor to show.
   final List<String> warnings;
+
+  /// This model with every image's pixels let go of (its bytes and levels
+  /// empty; mime types and names kept): what is kept once the textures are
+  /// on the GPU, so a cooked file's or a GLB's buffer can be freed.
+  ModelData withoutImages() => ModelData(
+    name: name,
+    meshes: meshes,
+    materials: materials,
+    textures: textures,
+    images: [
+      for (final image in images)
+        ImageData(Uint8List(0), image.mimeType, image.name),
+    ],
+    nodes: nodes,
+    roots: roots,
+    lights: lights,
+    bounds: bounds,
+    skins: skins,
+    animations: animations,
+    warnings: warnings,
+  );
 
   /// Calls [visit] for every node of the shown scene, parents first, with
   /// its transform relative to the model's root.
@@ -172,9 +193,9 @@ enum AlphaMode {
 /// A glTF metallic-roughness material, with the extensions this renderer
 /// reads (`KHR_materials_unlit`, `KHR_materials_emissive_strength`,
 /// `KHR_texture_transform`).
-final class MaterialData {
+final class Material3DData {
   /// A material; defaults are the glTF spec's.
-  const MaterialData({
+  const Material3DData({
     this.name,
     this.baseColor = const (1.0, 1.0, 1.0, 1.0),
     this.baseColorTexture,
@@ -198,7 +219,7 @@ final class MaterialData {
   });
 
   /// The material used where a primitive names none.
-  static const MaterialData fallback = MaterialData(name: 'default');
+  static const Material3DData fallback = Material3DData(name: 'default');
 
   /// Name in the file.
   final String? name;
@@ -264,6 +285,53 @@ final class MaterialData {
 
   /// How many times each of the four layers repeats per metre.
   final (double, double, double, double) layerTiling;
+
+  /// This material with the given fields changed; every other field,
+  /// [uvMode], [layered] and [layerTiling] included, kept.
+  Material3DData copyWith({
+    String? name,
+    (double, double, double, double)? baseColor,
+    TextureRef? baseColorTexture,
+    double? metallic,
+    double? roughness,
+    TextureRef? metallicRoughnessTexture,
+    TextureRef? normalTexture,
+    double? normalScale,
+    TextureRef? occlusionTexture,
+    double? occlusionStrength,
+    (double, double, double)? emissive,
+    TextureRef? emissiveTexture,
+    double? emissiveStrength,
+    AlphaMode? alphaMode,
+    double? alphaCutoff,
+    bool? doubleSided,
+    bool? unlit,
+    UvMode? uvMode,
+    bool? layered,
+    (double, double, double, double)? layerTiling,
+  }) => Material3DData(
+    name: name ?? this.name,
+    baseColor: baseColor ?? this.baseColor,
+    baseColorTexture: baseColorTexture ?? this.baseColorTexture,
+    metallic: metallic ?? this.metallic,
+    roughness: roughness ?? this.roughness,
+    metallicRoughnessTexture:
+        metallicRoughnessTexture ?? this.metallicRoughnessTexture,
+    normalTexture: normalTexture ?? this.normalTexture,
+    normalScale: normalScale ?? this.normalScale,
+    occlusionTexture: occlusionTexture ?? this.occlusionTexture,
+    occlusionStrength: occlusionStrength ?? this.occlusionStrength,
+    emissive: emissive ?? this.emissive,
+    emissiveTexture: emissiveTexture ?? this.emissiveTexture,
+    emissiveStrength: emissiveStrength ?? this.emissiveStrength,
+    alphaMode: alphaMode ?? this.alphaMode,
+    alphaCutoff: alphaCutoff ?? this.alphaCutoff,
+    doubleSided: doubleSided ?? this.doubleSided,
+    unlit: unlit ?? this.unlit,
+    uvMode: uvMode ?? this.uvMode,
+    layered: layered ?? this.layered,
+    layerTiling: layerTiling ?? this.layerTiling,
+  );
 }
 
 /// Where a material's textures are read.
@@ -291,7 +359,8 @@ final class TextureRef {
   /// Texture index.
   final int texture;
 
-  /// UV set (only 0 is uploaded; 1 falls back to 0).
+  /// UV set. Only set 0 is loaded: a texture naming another reads set 0,
+  /// and the loader says so in `ModelData.warnings`.
   final int texCoord;
 
   /// UV offset.
@@ -552,14 +621,25 @@ final class AnimationData {
   final double duration;
 }
 
-/// A punctual light.
-enum LightType { directional, point, spot }
+/// The kind of a 3-D light: what a model's light ([Light3DData]) is, what
+/// the renderer draws (`Punctual3DLight`), and what just_game_engine's
+/// `Light3DComponent` saves (by value name).
+enum Light3DKind {
+  /// Light from far away along one direction: the sun.
+  directional,
+
+  /// Light from a position in every direction.
+  point,
+
+  /// A cone of light from a position along one direction.
+  spot,
+}
 
 /// `KHR_lights_punctual`: a light pointing down its node's -Z.
-final class LightData {
+final class Light3DData {
   /// A light.
-  const LightData({
-    required this.type,
+  const Light3DData({
+    required this.kind,
     this.name,
     this.color = const (1.0, 1.0, 1.0),
     this.intensity = 1.0,
@@ -568,8 +648,8 @@ final class LightData {
     this.outerConeAngle = 0.7853981633974483,
   });
 
-  /// Kind.
-  final LightType type;
+  /// Directional, point or spot.
+  final Light3DKind kind;
 
   /// Name in the file.
   final String? name;

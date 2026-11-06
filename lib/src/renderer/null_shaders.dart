@@ -1,4 +1,4 @@
-import '../gpu/backend_null/null_device.dart';
+import '../gpu/backends/null_gpu_device.dart';
 
 /// The renderer's shaders' uniform blocks as reflection reports them, for a
 /// [NullGpuDevice] standing in for a GPU: `NullGpuDevice(shaders:
@@ -32,6 +32,15 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
   'ShadowSkinnedVertex': {'Shadow': _shadow},
   'ShadowSkinnedUniformVertex': {'Shadow': _shadow, 'Skin': _skin},
   'ShadowFragment': const {},
+  'ShadowMaskedVertex': {'Shadow': _shadow},
+  'ShadowSkinnedMaskedVertex': {'Shadow': _shadow},
+  'ShadowSkinnedUniformMaskedVertex': {'Shadow': _shadow, 'Skin': _skin},
+  'ShadowMaskedFragment': {
+    'ShadowMask': const NullUniformBlock('ShadowMask', 32, {
+      'uv_transform': 0,
+      'options': 16,
+    }),
+  },
   'FullscreenVertex': const {},
   'SkyFragment': {
     'Sky': const NullUniformBlock('Sky', 192, {
@@ -63,13 +72,9 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
   'FxaaFragment': {
     'Fxaa': const NullUniformBlock('Fxaa', 16, {'texel': 0}),
   },
-  'WireVertex': {
-    'Overlay': const NullUniformBlock('Overlay', 128, {
-      'view_projection': 0,
-      'color': 64,
-      'options': 80,
-    }),
-  },
+  'WireVertex': {'Overlay': _overlay},
+  'WireSkinnedVertex': {'Overlay': _overlay},
+  'WireSkinnedUniformVertex': {'Overlay': _overlay, 'Skin': _skin},
   'ColorFragment': const {},
 };
 
@@ -96,3 +101,9 @@ const _frame = NullUniformBlock('Frame', 576, {
 const _shadow = NullUniformBlock('Shadow', 64, {'light_view_projection': 0});
 
 const _skin = NullUniformBlock('Skin', 3072, {'rows': 0});
+
+const _overlay = NullUniformBlock('Overlay', 128, {
+  'view_projection': 0,
+  'color': 64,
+  'options': 80,
+});

@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 /// Where a device keeps `GpuDevice.frameData`'s data, a frame at a time.
 ///
 /// Each frame writes into an arena of its own, front to back across blocks
@@ -12,6 +14,7 @@ import 'dart:typed_data';
 /// frames before the GPU caught up, drew one view with another's camera.
 ///
 /// [B] is a block of memory: [create] makes one, [write] copies into it.
+@internal
 final class FrameArenas<B extends Object> {
   /// Arenas of blocks [create] makes, at least [blockLength] long, each
   /// write starting at a multiple of [alignment].
@@ -89,6 +92,7 @@ final class FrameArenas<B extends Object> {
 }
 
 /// One frame's memory in [FrameArenas].
+@internal
 final class FrameArena<B extends Object> {
   FrameArena._(this._owner);
 

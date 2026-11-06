@@ -7,11 +7,8 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-// Pure Dart, so this script runs without Flutter.
-// ignore: implementation_imports
-import 'package:just_graphics_engine/src/testing/glb_writer.dart';
-// ignore: implementation_imports
-import 'package:just_graphics_engine/src/testing/mannequin.dart';
+// Pure Dart (no Flutter), so this script runs with `dart run`.
+import 'package:just_graphics_engine/fixtures.dart';
 
 void main() {
   Directory('assets/models').createSync(recursive: true);
@@ -40,7 +37,11 @@ void main() {
   stdout.writeln('assets/models/mannequin.glb: skinned, 16 joints');
 }
 
-typedef _Mesh = ({List<double> positions, List<double> normals, List<int> indices});
+typedef _Mesh = ({
+  List<double> positions,
+  List<double> normals,
+  List<int> indices,
+});
 
 void _write(String name, _Mesh mesh, Map<String, dynamic> pbr) {
   final w = GlbWriter();
@@ -54,7 +55,9 @@ void _write(String name, _Mesh mesh, Map<String, dynamic> pbr) {
       'material': w.addMaterial({'name': name, 'pbrMetallicRoughness': pbr}),
     },
   ], name: name);
-  w.setScene([w.addNode({'name': name, 'mesh': m})]);
+  w.setScene([
+    w.addNode({'name': name, 'mesh': m}),
+  ]);
   final file = File('assets/models/$name.glb')..writeAsBytesSync(w.toGlb());
   stdout.writeln('${file.path}: ${mesh.indices.length ~/ 3} triangles');
 }
@@ -73,9 +76,17 @@ _Mesh _box(double x, double y, double z, {double lift = 0}) {
   final half = [x / 2, y / 2, z / 2];
   for (final (n, u, v) in faces) {
     final base = positions.length ~/ 3;
-    for (final (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]) {
+    for (final (su, sv) in [
+      (-1.0, -1.0),
+      (1.0, -1.0),
+      (1.0, 1.0),
+      (-1.0, 1.0),
+    ]) {
       for (var c = 0; c < 3; c++) {
-        positions.add((n[c] + su * u[c] + sv * v[c]) * half[c] + (c == 1 ? half[1] + lift : 0));
+        positions.add(
+          (n[c] + su * u[c] + sv * v[c]) * half[c] +
+              (c == 1 ? half[1] + lift : 0),
+        );
         normals.add(n[c]);
       }
     }
@@ -91,7 +102,11 @@ _Mesh _sphere(double radius, int segments, int rings) {
     final theta = math.pi * r / rings; // 0 at the top
     for (var s = 0; s <= segments; s++) {
       final phi = 2 * math.pi * s / segments;
-      final n = [math.sin(theta) * math.sin(phi), math.cos(theta), math.sin(theta) * math.cos(phi)];
+      final n = [
+        math.sin(theta) * math.sin(phi),
+        math.cos(theta),
+        math.sin(theta) * math.cos(phi),
+      ];
       positions.addAll([n[0] * radius, n[1] * radius + radius, n[2] * radius]);
       normals.addAll(n);
     }
@@ -114,7 +129,14 @@ _Mesh _cylinder(double radius, double height, int segments) {
   for (var s = 0; s <= segments; s++) {
     final phi = 2 * math.pi * s / segments;
     final nx = math.sin(phi), nz = math.cos(phi);
-    positions.addAll([nx * radius, 0, nz * radius, nx * radius, height, nz * radius]);
+    positions.addAll([
+      nx * radius,
+      0,
+      nz * radius,
+      nx * radius,
+      height,
+      nz * radius,
+    ]);
     normals.addAll([nx, 0, nz, nx, 0, nz]);
   }
   for (var s = 0; s < segments; s++) {

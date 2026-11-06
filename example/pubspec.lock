@@ -141,14 +141,14 @@ packages:
       path: "../../just_dart"
       relative: true
     source: path
-    version: "0.2.0"
+    version: "0.3.0"
   just_graphics_engine:
     dependency: "direct main"
     description:
       path: ".."
       relative: true
     source: path
-    version: "0.1.0-dev.2"
+    version: "0.2.0-dev.1"
   leak_tracker:
     dependency: transitive
     description:

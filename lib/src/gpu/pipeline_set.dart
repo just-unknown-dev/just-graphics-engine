@@ -1,5 +1,5 @@
-import 'device.dart';
-import 'formats.dart';
+import 'gpu_device.dart';
+import 'gpu_formats.dart';
 
 /// A pipeline the renderer needs, named by its shaders in a bundle.
 final class PipelineSpec {

@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
 
-import '../assets/animation_clip.dart';
 import '../assets/model_data.dart';
+import '../assets/pose.dart';
 
 /// Floats per joint in a palette: the top three rows of its 4x4 matrix.
 const int kPaletteFloats = 12;
@@ -15,7 +15,8 @@ const int kMaxUniformJoints = 64;
 /// How joint matrices reach the vertex shader.
 enum SkinningMode {
   /// Every palette of the frame in one `rgba32f` texture, read with
-  /// `texelFetch`: skinned meshes stay instanced. Needs [GpuCaps.floatTextures].
+  /// `texelFetch`: skinned meshes stay instanced. Needs
+  /// `GpuCaps.floatTextures`.
   texture,
 
   /// One palette per draw in a uniform block (at most [kMaxUniformJoints]
@@ -199,10 +200,10 @@ final class Skeleton {
     out[o + 15] = 1;
   }
 
-  static final Float64List _tmp = Float64List(16);
+  final Float64List _tmp = Float64List(16);
 
   /// `m[child] = m[parent] · m[child]` (both affine, column-major).
-  static void _multiplyInPlace(Float32List m, int a, int b) {
+  void _multiplyInPlace(Float32List m, int a, int b) {
     final t = _tmp;
     for (var c = 0; c < 4; c++) {
       final b0 = m[b + c * 4],
@@ -241,11 +242,4 @@ final class SkinPalette {
 
   /// Joint rows.
   final Float32List rows;
-
-  /// Where this palette starts in the frame's joint texture, in texels; set
-  /// by the renderer while it draws.
-  int texel = 0;
-
-  /// The frame whose joint texture holds it (renderer bookkeeping).
-  int frame = -1;
 }

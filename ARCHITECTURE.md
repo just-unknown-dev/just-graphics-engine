@@ -9,26 +9,41 @@ How `just_graphics_engine` is put together, and what was learnt building it. For
 | Library | Layer | Depends on |
 |---|---|---|
 | `gpu.dart` | `GpuDevice`: the only code that touches flutter_gpu | flutter_gpu (native only), just_dart |
-| `assets.dart` | glTF 2.0 into `ModelData`; image decoding and mips | dart:ui, just_dart |
-| `renderer.dart` | `Renderer3D`: forward PBR renderer of a `RenderScene` | `gpu.dart`, `assets.dart` |
-| `just_graphics_engine.dart` | the layers above, re-exported, and `Scene3DView`, a widget drawing a scene every frame | `renderer.dart`, Flutter widgets |
-| `testing.dart` | GPU test helpers, `GlbWriter` | flutter_gpu (native only) |
+| `assets.dart` | glTF 2.0 into `ModelData`; image decoding and mips; cooked models | dart:ui, just_dart |
+| `renderer.dart` | `Renderer3D`: forward PBR renderer of a `Render3DScene`; `Scene3DView`, a widget drawing a scene every frame | `gpu.dart`, `assets.dart`, Flutter widgets |
+| `just_graphics_engine.dart` | the three above, re-exported | |
+| `testing.dart` | GPU test helpers, and the fixtures below | flutter_gpu (native only) |
+| `fixtures.dart` | `GlbWriter` and ready-made skinned models, for tests and tools | `dart:` libraries only (`dart run` loads it) |
 
 The package depends on no game engine (a test checks): just_game_engine builds its 3D on it.
 
-Everything above `gpu.dart` loads on the web: flutter_gpu is reached only through a conditional import, so a web build compiles and simply has no device. `test/import_boundary_test.dart` follows the web branch of every public library except the test-only `testing.dart`, and fails if it reaches flutter_gpu.
+Everything above `gpu.dart` loads on the web: flutter_gpu is reached only through a conditional export, so a web build compiles and simply has no device. `test/import_boundary_test.dart` follows the web branch of every public library except the test-only `testing.dart`, and fails if it reaches flutter_gpu.
+
+## Layout
+
+`lib/src/` has one folder per layer, each with one barrel named after it (`src/gpu/gpu.dart`, …) that exports the folder, its subfolders included; the public libraries export the barrels. Only barrels and public libraries export, and a barrel only its own folder. A file no barrel exports marks its public declarations `@internal`.
+
+| Folder | Holds | Internal |
+|---|---|---|
+| `gpu/` | `GpuDevice` and its resources, formats and caps, the pipeline set, the render-target pool, sort keys, the uniform writer, the clip fix-up; `backends/`: the Flutter GPU and null devices | `frame_arenas.dart`, `shader_bundle_loader.dart`, `FlutterGpuDevice` (only `createGpuDevice` is exported) |
+| `assets/` | model data, glTF loading, import settings, cooking, animation clips and poses, environment maps, the Radiance HDR decoder, meshes in code, texture decoding; `gltf/`: the glTF reader | `gltf/` (all but `supportedGltfExtensions`), `halveImage` |
+| `renderer/` | `Renderer3D` (its passes in parts of `renderer_3d.dart`), the scene, view and lights, models on the GPU and their uploader, batches and overlays, skinning and posed models, sun shadows, environment maps on the GPU, dynamic resolution, `Scene3DView` | `renderer_3d_pipelines.dart` (pipelines and vertex layouts) |
+| `testing/` | the GPU test harness and the glTF fixtures | |
+
+Layers, bottom to top: `assets`, `gpu` and `testing` (no imports between them: model data never needs a GPU), then `renderer`. No import loop crosses folders. `test/library_layout_test.dart` checks all of this from the files' directives, adapted from just_game_engine's.
 
 ## The GPU layer (`lib/gpu.dart`)
 
-Everything above this layer talks to `GpuDevice` (`lib/src/gpu/device.dart`) and never to `flutter_gpu`. That keeps the renderer web-safe (importing flutter_gpu breaks a web build), absorbs flutter_gpu's API churn in one folder, and leaves room for a WebGL2 backend later.
+Everything above this layer talks to `GpuDevice` (`lib/src/gpu/gpu_device.dart`) and never to `flutter_gpu`. That keeps the renderer web-safe (importing flutter_gpu breaks a web build), absorbs flutter_gpu's API churn in one folder, and leaves room for a WebGL2 backend later.
 
 | File | What it is |
 |---|---|
-| `device.dart` | The interfaces: device, buffers, textures, shaders and uniform blocks, pipelines, commands, passes, surfaces. |
-| `formats.dart`, `caps.dart` | Our own enums (formats, load/store, compare, cull, blend presets, samplers, vertex layouts) and the device's measured capabilities. |
-| `create_device.dart` | `createGpuDevice()`: Flutter GPU where `dart.library.ffi` exists, null (with a reason) on the web. On Android it also returns null on the OpenGL ES fallback, where draws can hang. |
-| `backend_flutter_gpu/` | The Flutter GPU device. Only it and `shader_bundle_loader.dart` (which it uses) import flutter_gpu, apart from `testing.dart`'s helpers. |
-| `backend_null/` | `NullGpuDevice`: records commands instead of drawing, for renderer unit tests and headless runs. |
+| `gpu_device.dart` | The interfaces: device, buffers, textures, shaders and uniform blocks, pipelines, commands, passes, surfaces. |
+| `gpu_formats.dart`, `gpu_caps.dart` | Our own enums (formats, load/store, compare, cull, blend presets, samplers, vertex layouts) and the device's measured capabilities. |
+| `gpu.dart` (the barrel), `create_gpu_device_stub.dart` | `createGpuDevice()`: the barrel exports Flutter GPU's where `dart.library.ffi` exists, and the stub's null (with a reason) on the web. On Android it also returns null on the OpenGL ES fallback, where draws can hang. |
+| `backends/flutter_gpu_device.dart` | The Flutter GPU device. Only it and `shader_bundle_loader.dart` (which it uses) import flutter_gpu, apart from `testing.dart`'s helpers; only it imports `dart:io`. It caches each shader bundle once per device. |
+| `backends/null_gpu_device.dart` | `NullGpuDevice`: records commands instead of drawing, for renderer unit tests; with `record: false` it keeps no log, for a headless session. |
+| `frame_arenas.dart` | Where the Flutter GPU device keeps frame data (see Frames). |
 | `pipeline_set.dart` | Creates the renderer's fixed pipelines up front; pipeline creation is synchronous and can stall a frame. |
 | `render_target_pool.dart` | Reuses depth, MSAA and post-processing targets frame to frame. |
 | `sort_key.dart` | 52-bit draw keys, built with multiplication so they stay exact on the web. |
@@ -37,7 +52,7 @@ Everything above this layer talks to `GpuDevice` (`lib/src/gpu/device.dart`) and
 
 Rules the layer follows:
 
-- **Frames.** Call `beginFrame()` once per frame, before recording. Per-frame data (uniforms, instance data) goes through `frameData()`, which emplaces into a rotating host buffer; nothing is allocated per draw.
+- **Frames.** Call `beginFrame()` once per frame, before recording. Per-frame data (uniforms, instance data) goes through `frameData()`, which copies it into the frame's arena (`FrameArenas`): blocks the frame writes front to back, written again only once every command list that may read them has finished on the GPU, however many frames are recorded before it gets to them. A command list that fails while it is recorded is `abandon()`ed: nothing is submitted and its hold on the arena is let go of.
 - **Uniforms** are bound by the block's GLSL *type* name, to every stage that declares it (`setUniforms`). Textures bind to the fragment stage unless `vertexStage: true`.
 - **Lifetime.** flutter_gpu objects are freed when unreachable; there is no destroy call to make or defer.
 - **Readback.** `submit()` completes when the GPU has finished, so pixels read after it are valid.
@@ -69,42 +84,57 @@ Shaders are GLSL (`shaders/core/`). `hook/build.dart` runs at app build time and
 | `lit_skinned.vert` | Skinned meshes, joint palettes from a float texture |
 | `lit_skinned_uniform.vert` | Skinned meshes, palette in a uniform block (fallback) |
 | `shadow.vert`, `shadow_skinned*.vert`, `shadow.frag` | The sun's shadow map |
+| `shadow_masked.vert`, `shadow_skinned*_masked.vert`, `shadow_masked.frag` | Alpha-masked casters, cut out by their base colour's alpha and cutoff |
 | `fullscreen.vert` | One screen-covering triangle at the far plane |
 | `sky.frag` | Gradient sky behind everything |
 | `tonemap.frag` | HDR → display (exposure, ACES, sRGB encode) |
 | `bloom_down.frag`, `bloom_up.frag` | Bloom's bright pass and its down/up chain |
 | `fxaa.frag` | FXAA after tonemapping |
-| `unlit.*`, `instanced.vert`, `color.frag` | Debug drawing and the GPU layer's tests |
+| `wire.vert`, `wire_skinned*.vert`, `color.frag` | Lines over the scene: a wireframe's edges and overlays, skinned ones posed |
+
+Every shader in the bundle is one the renderer draws with: the GPU layer's own tests draw with them too (`WireVertex` for flat colour, `FullscreenVertex` + `FxaaFragment` to read a texture back), so no test-only shader ships in an app.
 
 ## Assets (`lib/assets.dart`)
 
 `loadModelData(bytes, name:, fetch:)` reads `.glb` or `.gltf`:
 
-1. Split a GLB (`gltf/glb.dart`) or decode the JSON; fetch external buffers and images with `fetch` (relative to the model); decode `data:` URIs.
-2. In a background isolate (`compute`), `gltfToModel` builds `ModelData`:
+1. Find the files the model refers to (`modelFilesOf`: a GLB's JSON chunk on the calling isolate, a `.gltf`'s JSON in a background one) and fetch each once, all at once, with `fetch` (relative to the model).
+2. In a background isolate (`compute`), the file is split or its JSON decoded, `data:` URIs decoded (base64 or percent-escaped bytes), and `gltfToModel` builds `ModelData`:
    - **Refuses** files whose `extensionsRequired` it can't honour (Draco, meshopt, KTX2/Basis) with a message naming them.
    - **Reads** accessors with every component type, `normalized`, `byteStride` and sparse substitution (`gltf/accessors.dart`), so `KHR_mesh_quantization` works (quantized positions are dequantized by the node scale, as the spec intends).
    - **Builds** one interleaved vertex layout for every primitive (16 floats: position, normal, tangent, uv, colour; see `VertexOffsets`). Strips and fans become lists. No normals → flat normals, one vertex per corner (the spec's rule). No tangents → zeros, and the shader derives a frame from screen-space derivatives.
    - **Materials:** metallic-roughness with every map, `KHR_materials_unlit`, `KHR_materials_emissive_strength`, `KHR_texture_transform` (one transform per material: the first map's that has one); **lights:** `KHR_lights_punctual`.
-3. Images stay encoded in `ModelData`. `ModelUploader` decodes each once per colour space on the root isolate (`decodeImage`) and builds mips in a background isolate (`buildMips`): colour maps average in linear light. flutter_gpu has no mip generation, and allows at most `floor(log2(min(w, h)))` levels (`GpuDevice.maxMipLevels`).
+   - **Says what it drops** in `ModelData.warnings`: a texture on a second UV set (it reads the first), joint influences past the fourth, morph-target animation.
+   - **Fails the load** with a `FormatException` for a malformed file: an accessor past its buffer view, an animation sampler with fewer values than its keys need.
+3. Images stay encoded in `ModelData`, copied out of a GLB's buffer so the file can be let go of. `ModelUploader` decodes each once per colour space on the root isolate (`decodeImage`, keeping straight alpha as glTF authors it) and builds mips in a background isolate (`buildMips`): colour maps average in linear light. flutter_gpu has no mip generation, and allows at most `floor(log2(min(w, h)))` levels (`GpuDevice.maxMipLevels`; the null device answers the same). The uploaded `GpuModel` keeps its `ModelData` without the images' pixels (`ModelData.withoutImages`). Where nothing is drawn (a null device standing in for a missing GPU) `ModelUploader.decodeTextures` off skips decoding altogether.
+
+`modelClipNamesOf(bytes)` reads only the JSON (a `.glb` may end after its JSON chunk) and names the clips with the loader's own rule (`gltf/gltf_to_model.dart`: an animation's name or `animation <index>`; none for one that moves no node's translation, rotation or scale), for a tool that lists a model's clips without loading it.
 
 Axes are left as the file has them (glTF: +Y up). The renderer applies one correction when a model is placed (`gltfToEngine`, a 180° turn about X into the engine's +Y down, +Z forward); being a rotation, it keeps winding.
 
 ### Import settings and cooked models
 
-A model may have settings beside it (`ModelImportSettings`, `<model>.import.json`: scale, the largest texture, mipmaps, material changes). `cookModel` applies them and writes a cooked copy (`<model>.jmodel`, `CookedModel`): a JSON header and 4-byte-aligned blobs — the vertex and index arrays as the uploader takes them, and every texture decoded, shrunk and mipped (`ImageData.levels`). A loader reads the cooked copy in place of the file when there is one (just_game_engine's `GraphicsModels` does when the bundle lists it), so a game parses no glTF and decodes no image. The cooked header carries a stamp of the file and its settings (`cookStamp`); the editor cooks a model again when either changes. ETC2/ASTC are accepted in the settings but not made yet.
+A model may have settings beside it (`ModelImportSettings`, `<model>.import.json`: scale, the largest texture, mipmaps, material changes). `cookModel` applies them and writes a cooked copy (`<model>.jmodel`, `CookedModel`): a JSON header and 4-byte-aligned blobs — the vertex and index arrays as the uploader takes them, and every texture decoded, shrunk and mipped (`ImageData.levels`). A loader reads the cooked copy in place of the file when there is one (just_game_engine's `Graphics3DModels` does when the bundle lists it), so a game parses no glTF and decodes no image. Geometry and animations are copied out of the cooked file; texture levels are views into it, let go of once uploaded.
+
+- **Stamp.** The cooked header carries a stamp (`cookStamp`): an FNV-1a hash, exact on the web too, of the model file, every file it refers to (`modelFilesOf`: a `.gltf`'s buffers and images), the settings and `cookerVersion`. The editor cooks a model again when any of them changes.
+- **Format 2.** Textures are stored with straight alpha (format 1 stored them premultiplied), and materials keep their UV mode and layers. Only the current format is read: `CookedModel.isCooked` is false for any other version, so a loader falls back to the model file, and the stamp (null for an old file) says to cook it again.
+- ETC2/ASTC are accepted in the settings but not made yet.
 
 ## The renderer (`lib/renderer.dart`)
 
 `Renderer3D.render(scene, view, surface)` draws one frame:
 
 1. **Cull** every visible `MeshInstance` against the frustum of the engine-convention view-projection. World bounds are cached per instance until it moves (`setWorld` / `markMoved`).
-2. **Key and sort** (`SortKey`): opaque and alpha-tested draws by phase, pipeline, material, mesh, then front to back; blended draws back to front.
-3. **Batch:** runs of one primitive and one material become one instanced draw. Per-instance data is a model matrix and a normal matrix (inverse transpose, so non-uniform scale lights correctly), 112 bytes, written into the frame's transient buffer.
+2. **Key and sort** (`SortKey`): opaque and alpha-tested draws by phase, pipeline, material, mesh, then front to back in coarse buckets; blended draws back to front by their exact distance (buckets would put two panes a metre apart in one, drawn in material order). A mirrored instance (a transform with a negative determinant) sorts apart: its triangles wind the other way, so its runs are drawn with the front face turned round (`setCull(frontClockwise:)`); a batch is mirrored or not as a whole (`InstanceBatch.mirrored`).
+3. **Batch:** runs of one primitive, one material and one winding become one instanced draw. Per-instance data is a model matrix and a normal matrix (inverse transpose, so non-uniform scale lights correctly; `InstanceBatch.writeInstance`), 112 bytes, written into the frame's arena.
 4. **Lights:** a sun, the 8 point/spot lights brightest for their distance to the camera, and a hemisphere ambient ("up" is -Y).
 5. **Passes:** opaque → sky (far plane, depth `lessEqual`, only where nothing was drawn) → transparent, into an rgba16f target with 4x MSAA resolved into a single-sample texture; then a tonemap pass into the surface frame. Without an HDR target the lit and sky shaders tonemap themselves and draw straight into the surface.
 
-Materials keep their uniform block in a persistent buffer, written once. Intermediate targets come from `RenderTargetPool`.
+The renderer's bookkeeping lives on the renderer, not on what it draws: each material's uniform block (a persistent buffer, written once) and each batch's uploaded instances are kept in `Expando`s, so two renderers on two devices never share one. Intermediate targets come from `RenderTargetPool`; views drawn in one displayed frame pass its number (`render(frame:)`), so a target ages by displayed frames, not by views. Each uniform block has one `UniformWriter`, reused frame after frame, and the 8 lights are ranked without allocating.
+
+- **Frames in flight.** `render` counts the frames submitted and not yet finished (`framesInFlight`); a caller drawing every vsync skips a frame while `isBusy` (`maxFramesInFlight`, 2), so a GPU that falls behind doesn't queue surfaces and arenas without end. `Scene3DView` does.
+- **Failure.** A frame that throws while it is recorded gives back its surface frame unpresented, abandons its commands, frees its targets and rethrows.
+- **Code.** `renderer_3d.dart` holds the class and the frame's orchestration; its passes are parts of the library: `draw_lists.dart` (collect, sort, batch, draw), `shadow_pass.dart`, `joint_palettes.dart`, `frame_uniforms.dart`, `post_process_3d.dart` (bloom, tonemap, FXAA) and `editor_lines.dart`. The pipelines and vertex layouts are `renderer_3d_pipelines.dart` (internal).
 
 Measured 2026-10-09: 2,000 moving instances cost 1.3 ms of CPU per frame on the null device (debug test build); 300 unbatched draws at 1280×720 with MSAA and HDR cost 3.3 ms CPU and 6.1 ms per frame including the GPU on Windows (OpenGL ES over ANGLE, debug build).
 
@@ -114,15 +144,16 @@ Measured 2026-10-09: 2,000 moving instances cost 1.3 ms of CPU per frame on the 
 - **Clips** (`AnimationClip`) sample STEP, LINEAR (slerp for rotations) and CUBICSPLINE keys into a `Pose`: flat arrays of every node's TRS. Each sampler remembers its last key, so playback moving forward never searches. `Pose.blend` crossfades two poses (rotations the short way).
 - **Skeleton** turns a pose into model-space node matrices, parents first, with no allocation. It then turns those into each skin's palette: per joint, the top three rows of `joint · inverseBind`. A skinned mesh is placed by its joints, not its node, as glTF asks.
 - **`PosedModel`** is one placed copy of a model in its own pose. It owns the palettes and each skin's bounds (joint positions grown by the furthest any vertex sits from its joint, so culling stays correct while it moves), and moves its instances on `place`.
-- **On the GPU** (`SkinningMode.texture`): every palette drawn in a frame is packed into one `rgba32f` texture (256 joints per row, three texels per joint), uploaded into the next of three textures so the GPU never reads one being written. The per-instance data carries where its palette starts. Characters sharing a mesh and material therefore stay one instanced draw. `SkinningMode.uniforms` is the fallback for devices without float textures: one palette (at most 64 joints) per draw in a uniform block. Both are tested to draw the same picture.
+- **On the GPU** (`SkinningMode.texture`): every palette drawn in a frame is packed into one `rgba32f` texture (256 joints per row, three texels per joint): one the GPU has finished with, from a few spares (up to 4 kept), given back once the frame is drawn, so the GPU never reads one being written. The per-instance data carries where its palette starts (the renderer keeps that offset itself). Characters sharing a mesh and material therefore stay one instanced draw. `SkinningMode.uniforms` is the fallback for devices without float textures: one palette (at most 64 joints) per draw in a uniform block. Both are tested to draw the same picture.
+- **Lines** follow the pose too: a wireframe's skinned instances, and an overlay given the instance's palette (`OverlayDraw.skin`), draw through the skinned wire pipelines.
 - **In a game**, just_game_engine's animation player and sockets drive `PosedModel`s from components; see its ARCHITECTURE.md.
 
 ## Shadows
 
 - Shadow maps from the sun (`renderer.shadows`: on, two cascades of 2048², the first 40 m in front of the camera). Flutter GPU can't sample depth textures, so the shadow pass writes depth into an `r32f` colour target, with a depth buffer for testing. The lit shader compares 3×3 texels (percentage-closer filtering).
-- **Fit** (`fitSunShadow`): the bounding sphere of the camera's frustum, cut at the shadow distance. Its size only changes in 1/16 m steps and its centre moves in whole texels, so edges don't crawl as the camera moves or turns. The box reaches `casterReach` (60 m) further towards the sun, so casters out of view still count.
+- **Fit** (`ShadowFitter`, one per renderer with its own scratch): the bounding sphere of the camera's frustum, cut at the shadow distance. Its size only changes in 1/16 m steps and its centre moves in whole texels, so edges don't crawl as the camera moves or turns. The box reaches `casterReach` (60 m) further towards the sun, so casters out of view still count.
 - **Acne:** receivers are pushed 1.5 texels along their normal before the lookup (in the vertex shader), plus a small depth bias.
-- **Casters** are culled against the sun's box and batched by mesh (any material), skinned ones through their own pipeline. They cost extra draws: `stats.shadowDrawCalls`.
+- **Casters** are culled against the sun's box and batched by mesh (any material), skinned ones through their own pipeline. Alpha-masked casters (and masked batches: grass, leaves) go through the masked pipelines, batched by material too, and are cut out by their base colour's alpha as they are when drawn. They cost extra draws: `stats.shadowDrawCalls`.
 
 ## Look: fog, bloom, FXAA, cascades, dynamic resolution, image-based light
 
@@ -130,8 +161,8 @@ Measured 2026-10-09: 2,000 moving instances cost 1.3 ms of CPU per frame on the 
 - **Bloom** (`Renderer3D.bloom`): a bright pass, then a chain of half-size rgba16f targets down and back up, added in the tonemap pass. A chain of separate targets, as Flutter GPU cannot render into a mip level on GLES.
 - **FXAA** (`Renderer3D.fxaa`): tonemapped into rgba8, then FXAA: cheaper than 4× MSAA on a phone.
 - **Two shadow cascades** (`ShadowSettings.cascades`, `cascadeSplit`): a sharp map near the camera and a wide one beyond, chosen per fragment by view depth.
-- **Dynamic resolution** (`DynamicResolution`): told each frame's time, it lowers a render scale while frames run long, and raises it again (just_game_engine's scene renderer uses it).
-- **Image-based light** (`Environment.map`, `GpuEnvironmentMap`): a small half-float cube of the surroundings — the gradient sky, or an equirectangular `.hdr` skybox — built on another isolate (`EnvironmentMapData`). Its levels are GGX-prefiltered on the CPU (one per roughness step); its diffuse light is nine spherical-harmonic coefficients. The lit shader takes diffuse ambient from the harmonics and reflections from the cube (`textureLod` by roughness, with Karis' analytic environment BRDF, so no lookup texture); without a map it keeps the hemisphere light. Faces follow the shared cube convention (`EnvironmentMapData.directionOf`) in the renderer's axes (+Y down); a GPU test checks each face lands where its axis points. `Environment.skybox` draws the map as the sky too.
+- **Dynamic resolution** (`DynamicResolution`): told each frame's time, it lowers a render scale while frames run long, and raises it again. The caller applies the scale to the view's size (just_game_engine's scene renderer does); `Renderer3D` itself never reads it.
+- **Image-based light** (`Environment.map`, `GpuEnvironmentMap`): a small half-float cube of the surroundings — the gradient sky, or an equirectangular `.hdr` skybox — built on another isolate (`EnvironmentMapData`). Its levels, down to 2×2 (as many as Flutter GPU takes for a cube, which leaves out 1×1), are GGX-prefiltered on the CPU, level m for roughness m / (levels - 1); `GpuEnvironmentMap.maxLod` keeps that spacing, so a surface reads the level blurred for its roughness. A large panorama is averaged down to about four pixels a texel before it is sampled, so a small bright sun keeps its light. Its diffuse light is nine spherical-harmonic coefficients. The lit shader takes diffuse ambient from the harmonics and reflections from the cube (`textureLod` by roughness, with Karis' analytic environment BRDF, so no lookup texture); without a map it keeps the hemisphere light. Faces follow the shared cube convention (`EnvironmentMapData.directionOf`) in the renderer's axes (+Y down); a GPU test checks each face lands where its axis points. `Environment.skybox` draws the map as the sky too.
 
 ## Draw cost on phones
 
@@ -145,13 +176,13 @@ Measured on a Pixel 8 (Vulkan, profile build) with a benchmark app run through `
 
 ## The widget (`Scene3DView`)
 
-`Scene3DView` is the whole renderer in one widget, for apps without a game engine. A `Ticker` bumps a notifier its `CustomPainter` repaints on; each paint calls `onFrame` (move the camera, animate), sizes the `RenderView` at layout size x device pixel ratio x `renderScale` (and sets a perspective projection when given `fieldOfView`), renders into a `GpuSurface` of its own and draws `surface.image` over its box. `GpuImageSurface.currentImage` hands out a new `ui.Image` each call, so it disposes the image after drawing (the recorded picture holds its own reference). The frame is submitted without waiting; `onRendered` hands out the future that completes when the GPU is done. With no renderer (`Renderer3D.tryCreate` gave null) or after a failed frame, it shows the reason as plain widgets.
+`Scene3DView` is the whole renderer in one widget, for apps without a game engine. A `Ticker` bumps a notifier its `CustomPainter` repaints on; each paint calls `onFrame` (move the camera, animate), sizes the `Render3DView` at layout size x device pixel ratio x `renderScale` (and sets a perspective projection when given `fieldOfView`), renders into a `GpuSurface` of its own and draws `surface.image` over its box. `GpuImageSurface.currentImage` hands out a new `ui.Image` each call, so it disposes the image after drawing (the recorded picture holds its own reference). The frame is submitted without waiting; `onRendered` hands out the future that completes when the GPU is done. While the renderer `isBusy` it skips the frame (no `onFrame`, no render) and draws the last image again. The paint sits behind a `RepaintBoundary`, so widgets drawn over it repainting don't render the scene again. With no renderer (`Renderer3D.tryCreate` gave null) or after a failed frame, it shows the reason as plain widgets.
 
 Under `flutter test`, a frame's GPU work submitted inside `testWidgets`' fake-async pump never reports back; the widget's GPU test runs on `LiveTestWidgetsFlutterBinding`, in real time.
 
-just_game_engine's 3D (`package:just_game_engine/graphics_3d.dart`) draws a world with the same renderer from a `SceneRenderer` of its own; its ARCHITECTURE.md covers the components, model loading and interpolation.
+just_game_engine's 3D (`package:just_game_engine/just_game_engine_3d.dart`) draws a world with the same renderer from a `SceneRenderer` of its own; its ARCHITECTURE.md covers the components, model loading and interpolation.
 
-- **`example/`** is a Flutter app with the GPU switch on in every runner and no game engine: it loads the models `tool/make_models.dart` generates, places them in a `RenderScene` and draws it with a `Scene3DView`. `integration_test/demo_test.dart` draws it in a real window (`flutter test integration_test -d windows`) and saves `build/demo.png`.
+- **`example/`** is a Flutter app with the GPU switch on in every runner and no game engine: it loads the models `tool/make_models.dart` generates, places them in a `Render3DScene` and draws it with a `Scene3DView`. `integration_test/demo_test.dart` draws it in a real window (`flutter test integration_test -d windows`) and saves `build/demo.png`.
 
 ## flutter_gpu pitfalls (found the hard way)
 
@@ -189,7 +220,7 @@ Verified on Windows 11 (Flutter 3.47.6): a release build renders skinned models,
 
 ### Web: not supported, and the import itself breaks the build
 
-Flutter web renders through Skia (`canvaskit`/`skwasm`), not Impeller. Importing `package:flutter_gpu` anywhere in a web build's import graph fails both `flutter build web` and `flutter build web --wasm`, because it imports `dart:ffi` and `dart:nativewrappers`. So only the device backend imports it, behind `create_device.dart`'s conditional export: the renderer, the assets and `Scene3DView` load on the web, and `Renderer3D.tryCreate` gives null there. The example builds with both `flutter build web` and `flutter build web --wasm`.
+Flutter web renders through Skia (`canvaskit`/`skwasm`), not Impeller. Importing `package:flutter_gpu` anywhere in a web build's import graph fails both `flutter build web` and `flutter build web --wasm`, because it imports `dart:ffi` and `dart:nativewrappers`. So only the device backend imports it, behind the gpu barrel's conditional export: the renderer, the assets and `Scene3DView` load on the web, and `Renderer3D.tryCreate` gives null there. The example builds with both `flutter build web` and `flutter build web --wasm`.
 
 ## Capabilities measured on 2026-10-09
 

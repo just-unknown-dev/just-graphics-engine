@@ -1,0 +1,21 @@
+/// Model data and loading, pure data with no GPU: glTF 2.0 into
+/// [ModelData], import settings and cooked `.jmodel` copies, animation
+/// clips and poses, environment maps and meshes built in code.
+///
+/// Internal to the folder: the glTF reader in `gltf/` (only
+/// [supportedGltfExtensions] is public) and `halveImage`.
+library;
+
+export 'animation_clip.dart';
+export 'cooked_model.dart';
+export 'environment_map_data.dart';
+export 'gltf/gltf_to_model.dart' show supportedGltfExtensions;
+export 'mesh_builder.dart';
+export 'model_cooker.dart';
+export 'model_data.dart';
+export 'model_import_settings.dart';
+export 'model_loader.dart';
+export 'pose.dart';
+export 'radiance_hdr.dart';
+export 'shape_3d_mesh.dart';
+export 'texture_decode.dart' hide halveImage;

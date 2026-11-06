@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
+import 'package:meta/meta.dart';
 
 import '../model_data.dart';
 import 'accessors.dart';
@@ -25,6 +25,7 @@ const Map<String, String> _unsupportedNames = {
 
 /// What a glTF file refers to, resolved: [buffers] by buffer index, and the
 /// bytes of external or `data:` URIs by URI.
+@internal
 final class GltfSources {
   /// Resolved sources.
   const GltfSources(this.buffers, this.uris);
@@ -37,7 +38,8 @@ final class GltfSources {
 }
 
 /// The URIs a glTF [json] refers to that are not `data:` URIs (buffers and
-/// images to fetch next to the file).
+/// images to fetch next to the file), as written.
+@internal
 List<String> externalUris(Map<String, dynamic> json) => [
   for (final key in ['buffers', 'images'])
     for (final entry in (json[key] as List<dynamic>? ?? const []))
@@ -46,20 +48,16 @@ List<String> externalUris(Map<String, dynamic> json) => [
         uri,
 ];
 
-/// Decodes a `data:` URI's payload.
-Uint8List decodeDataUri(String uri) {
-  final comma = uri.indexOf(',');
-  if (comma < 0) throw FormatException('Malformed data URI.');
-  final header = uri.substring(0, comma);
-  final payload = uri.substring(comma + 1);
-  return header.endsWith(';base64')
-      ? base64Decode(payload)
-      : Uint8List.fromList(utf8.encode(Uri.decodeComponent(payload)));
-}
+/// Decodes a `data:` URI's payload: base64, or percent-encoded bytes (any
+/// bytes, not only UTF-8 text). Throws a [FormatException] for a malformed
+/// one.
+@internal
+Uint8List decodeDataUri(String uri) => UriData.parse(uri).contentAsBytes();
 
 /// Builds a [ModelData] from glTF [json] and its resolved [sources].
 /// Throws [UnsupportedError] for files this renderer can't show and
 /// [FormatException] for malformed ones.
+@internal
 ModelData gltfToModel(
   Map<String, dynamic> json,
   GltfSources sources, {
@@ -116,6 +114,22 @@ ModelData gltfToModel(
   ];
 
   final materials = [for (final m in list('materials')) _material(m)];
+  for (var i = 0; i < materials.length; i++) {
+    final m = materials[i];
+    if ([
+      m.baseColorTexture,
+      m.metallicRoughnessTexture,
+      m.normalTexture,
+      m.occlusionTexture,
+      m.emissiveTexture,
+    ].any((ref) => ref != null && ref.texCoord > 0)) {
+      warnings.add(
+        'Material ${m.name ?? i} reads a second UV set, which is not loaded: '
+        'its textures read the first, and a map laid out on the second '
+        '(an occlusion or light map) smears.',
+      );
+    }
+  }
 
   final meshes = <MeshData>[];
   final meshList = list('meshes');
@@ -199,8 +213,14 @@ ImageData _image(
   final name = image['name'] as String? ?? image['uri'] as String?;
   final view = image['bufferView'] as int?;
   if (view != null) {
+    // A copy: a view would keep the whole buffer (a GLB's every byte) alive
+    // for as long as the image is.
     final data = reader.bufferView(view);
-    return ImageData(Uint8List.sublistView(data), mime, name);
+    return ImageData(
+      Uint8List.fromList(Uint8List.sublistView(data)),
+      mime,
+      name,
+    );
   }
   final uri = image['uri'] as String?;
   if (uri != null && uri.startsWith('data:')) {
@@ -233,7 +253,7 @@ TextureRef? _textureRef(Map<String, dynamic>? info) {
   );
 }
 
-MaterialData _material(Map<String, dynamic> m) {
+Material3DData _material(Map<String, dynamic> m) {
   final pbr = m['pbrMetallicRoughness'] as Map<String, dynamic>? ?? const {};
   final ext = m['extensions'] as Map<String, dynamic>? ?? const {};
   final base = (pbr['baseColorFactor'] as List<dynamic>?)
@@ -244,7 +264,7 @@ MaterialData _material(Map<String, dynamic> m) {
       .toList();
   final normal = m['normalTexture'] as Map<String, dynamic>?;
   final occlusion = m['occlusionTexture'] as Map<String, dynamic>?;
-  return MaterialData(
+  return Material3DData(
     name: m['name'] as String?,
     baseColor: base == null
         ? (1.0, 1.0, 1.0, 1.0)
@@ -348,6 +368,48 @@ SkinData _skin(Map<String, dynamic> skin, AccessorReader reader) {
   );
 }
 
+/// The names of the clips [gltfToModel] makes of glTF [json]'s animations,
+/// in order: an animation's own name, or `animation <index>` for one with
+/// none; one that moves nothing the loader animates (no channel on a node
+/// with a translation, rotation or scale) makes no clip. Reads nothing but
+/// the JSON.
+@internal
+List<String> gltfClipNames(Map<String, dynamic> json) {
+  final nodeCount = (json['nodes'] as List<dynamic>? ?? const []).length;
+  final animations = (json['animations'] as List<dynamic>? ?? const [])
+      .cast<Map<String, dynamic>>();
+  return [
+    for (var i = 0; i < animations.length; i++)
+      if ((animations[i]['channels'] as List<dynamic>? ?? const [])
+          .cast<Map<String, dynamic>>()
+          .any((c) => _played(_channelPath(c, nodeCount))))
+        _animationName(animations[i], i),
+  ];
+}
+
+/// The name animation [a], at [index] in its file, plays by.
+String _animationName(Map<String, dynamic> a, int index) =>
+    a['name'] as String? ?? 'animation $index';
+
+/// What channel [c] moves on a model of [nodeCount] nodes; null when it
+/// moves nothing (no node, one past the last, or a path glTF does not have).
+AnimationPath? _channelPath(Map<String, dynamic> c, int nodeCount) {
+  final target = c['target'] as Map<String, dynamic>;
+  final node = target['node'] as int?;
+  if (node == null || node >= nodeCount) return null;
+  return switch (target['path'] as String?) {
+    'translation' => AnimationPath.translation,
+    'rotation' => AnimationPath.rotation,
+    'scale' => AnimationPath.scale,
+    'weights' => AnimationPath.weights,
+    _ => null,
+  };
+}
+
+/// Whether the loader animates [path]: morph target weights are not yet.
+bool _played(AnimationPath? path) =>
+    path != null && path != AnimationPath.weights;
+
 AnimationData? _animation(
   Map<String, dynamic> a,
   int index,
@@ -355,7 +417,7 @@ AnimationData? _animation(
   int nodeCount,
   List<String> warnings,
 ) {
-  final name = a['name'] as String? ?? 'animation $index';
+  final name = _animationName(a, index);
   final samplers = <AnimationSamplerData>[];
   var duration = 0.0;
   final widths = <int, int>{};
@@ -363,17 +425,10 @@ AnimationData? _animation(
   for (final c
       in (a['channels'] as List<dynamic>? ?? const [])
           .cast<Map<String, dynamic>>()) {
-    final target = c['target'] as Map<String, dynamic>;
-    final node = target['node'] as int?;
-    final path = switch (target['path'] as String?) {
-      'translation' => AnimationPath.translation,
-      'rotation' => AnimationPath.rotation,
-      'scale' => AnimationPath.scale,
-      'weights' => AnimationPath.weights,
-      _ => null,
-    };
-    if (node == null || path == null || node >= nodeCount) continue;
-    if (path == AnimationPath.weights) {
+    final path = _channelPath(c, nodeCount);
+    if (path == null) continue;
+    final node = (c['target'] as Map<String, dynamic>)['node'] as int;
+    if (!_played(path)) {
       warnings.add('$name: morph target weights are not animated yet.');
       continue;
     }
@@ -390,17 +445,31 @@ AnimationData? _animation(
     final input = reader.floats(sampler['input'] as int);
     final output = reader.floats(sampler['output'] as int);
     if (input.isNotEmpty && input.last > duration) duration = input.last;
+    final interpolation = switch (sampler['interpolation'] as String? ??
+        'LINEAR') {
+      'STEP' => AnimationInterpolation.step,
+      'CUBICSPLINE' => AnimationInterpolation.cubicSpline,
+      _ => AnimationInterpolation.linear,
+    };
+    final width = widths[i] ?? reader.width(sampler['output'] as int);
+    // Every key needs its value (and a cubic one its two tangents): a short
+    // output would fail on every frame it plays, so the load fails instead.
+    final need =
+        input.length *
+        width *
+        (interpolation == AnimationInterpolation.cubicSpline ? 3 : 1);
+    if (widths.containsKey(i) && output.length < need) {
+      throw FormatException(
+        '$name: sampler $i has ${output.length} values; its '
+        '${input.length} keys need $need.',
+      );
+    }
     samplers.add(
       AnimationSamplerData(
         input: input,
         output: output,
-        interpolation: switch (sampler['interpolation'] as String? ??
-            'LINEAR') {
-          'STEP' => AnimationInterpolation.step,
-          'CUBICSPLINE' => AnimationInterpolation.cubicSpline,
-          _ => AnimationInterpolation.linear,
-        },
-        width: widths[i] ?? reader.width(sampler['output'] as int),
+        interpolation: interpolation,
+        width: width,
       ),
     );
   }
@@ -420,16 +489,16 @@ AnimationData? _animation(
   );
 }
 
-LightData _light(Map<String, dynamic> l) {
+Light3DData _light(Map<String, dynamic> l) {
   final color = (l['color'] as List<dynamic>?)
       ?.map((v) => (v as num).toDouble())
       .toList();
   final spot = l['spot'] as Map<String, dynamic>?;
-  return LightData(
-    type: switch (l['type'] as String?) {
-      'directional' => LightType.directional,
-      'spot' => LightType.spot,
-      _ => LightType.point,
+  return Light3DData(
+    kind: switch (l['type'] as String?) {
+      'directional' => Light3DKind.directional,
+      'spot' => Light3DKind.spot,
+      _ => Light3DKind.point,
     },
     name: l['name'] as String?,
     color: color == null ? (1.0, 1.0, 1.0) : (color[0], color[1], color[2]),
@@ -453,6 +522,14 @@ PrimitiveData? _primitive(
     return null;
   }
   final attributes = p['attributes'] as Map<String, dynamic>;
+  if (attributes.containsKey('JOINTS_1') ||
+      attributes.containsKey('WEIGHTS_1')) {
+    warnings.add(
+      '$meshName: vertices with more than four joint influences (JOINTS_1) '
+      'keep their first four, weighed again to sum to 1; they bend '
+      'differently from the file.',
+    );
+  }
   final positionAccessor = attributes['POSITION'] as int?;
   if (positionAccessor == null) {
     warnings.add('$meshName: a primitive has no POSITION and is skipped.');

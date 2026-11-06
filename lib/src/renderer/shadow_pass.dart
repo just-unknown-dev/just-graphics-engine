@@ -1,0 +1,262 @@
+part of 'renderer_3d.dart';
+
+/// The sun's shadow maps: placing the cascades, gathering what casts into
+/// each, and drawing it — alpha-masked casters cut out as they are drawn.
+extension _ShadowPass on Renderer3D {
+  /// Places this frame's cascades ([_cascades] of [_shadowFits]) and
+  /// gathers the casters of each.
+  void _fitShadows(Render3DScene scene, Render3DView view) {
+    final sun = scene.sun;
+    _cascades = 0;
+    if (shadows.enabled && shadows.strength > 0 && sun.enabled) {
+      final count = shadows.cascades.clamp(1, 2);
+      _cascadeSplit = shadows.distance * shadows.cascadeSplit.clamp(0.05, 0.95);
+      if (_fitter.fit(
+        view,
+        sun.direction,
+        shadows,
+        _shadowFits[0],
+        to: count == 2 ? _cascadeSplit : null,
+      )) {
+        _cascades = 1;
+        if (count == 2 &&
+            _fitter.fit(
+              view,
+              sun.direction,
+              shadows,
+              _shadowFits[1],
+              from: _cascadeSplit,
+            )) {
+          _cascades = 2;
+        }
+      }
+    }
+    // Lines only: nothing to shadow.
+    if (viewMode == Render3DViewMode.wireframe) _cascades = 0;
+    for (final list in _casters) {
+      list.clear();
+    }
+    for (final list in _batchCasters) {
+      list.clear();
+    }
+    for (var c = 0; c < _cascades; c++) {
+      _collectCasters(scene, _shadowFits[c], _casters[c]);
+      _collectBatchCasters(scene, view, _shadowFits[c], _batchCasters[c]);
+    }
+  }
+
+  /// The instances casting into [fit]'s shadow map, into [casters]:
+  /// visible casters inside the sun's box, by pipeline, then (masked
+  /// casters) material, then mesh, so each run is one draw.
+  void _collectCasters(
+    Render3DScene scene,
+    ShadowFit fit,
+    List<_Draw> casters,
+  ) {
+    for (final instance in scene.instances) {
+      if (!instance.visible || !instance.castShadows) continue;
+      final alpha = instance.material.data.alphaMode;
+      if (alpha == AlphaMode.blend) continue;
+      if (!fit.frustum.intersectsAabb(instance.bounds)) continue;
+      final masked = alpha == AlphaMode.mask;
+      casters.add((
+        SortKey.opaque(
+          phase: 1,
+          pipeline: _pipelineBits(instance, masked: masked),
+          material: masked ? _materialId(instance.material) : 0,
+          mesh: _primitiveId(instance.primitive),
+          depth: 0,
+        ),
+        0.0,
+        instance,
+      ));
+    }
+    casters.sort((a, b) => a.$1.compareTo(b.$1));
+    stats.shadowCasters += casters.length;
+  }
+
+  GpuPipeline _shadowPipeline({required bool skinned, required bool masked}) {
+    final uniformSkins = skinning == SkinningMode.uniforms;
+    return _pipelines[switch ((skinned, uniformSkins, masked)) {
+      (false, _, false) => Renderer3DPipelines.shadow,
+      (false, _, true) => Renderer3DPipelines.shadowMasked,
+      (true, false, false) => Renderer3DPipelines.shadowSkinned,
+      (true, false, true) => Renderer3DPipelines.shadowSkinnedMasked,
+      (true, true, false) => Renderer3DPipelines.shadowSkinnedUniform,
+      (true, true, true) => Renderer3DPipelines.shadowSkinnedUniformMasked,
+    }];
+  }
+
+  /// Draws [casters] and [batchCasters] into a fresh shadow map placed by
+  /// [fit] and returns it.
+  GpuTexture _shadowPass(
+    GpuCommands commands,
+    GpuTexture? joints,
+    ShadowFit fit,
+    List<_Draw> casters,
+    List<InstanceBatch> batchCasters,
+  ) {
+    final size = shadows.mapSize;
+    final map = targets.acquire(
+      GpuTextureDesc(
+        width: size,
+        height: size,
+        format: GpuFormat.r32f,
+        renderTarget: true,
+      ),
+    );
+    final depth = targets.acquire(
+      GpuTextureDesc(
+        width: size,
+        height: size,
+        format: device.caps.depthFormat,
+        storage: GpuStorage.transient,
+        renderTarget: true,
+        shaderRead: false,
+      ),
+    );
+    ClipFixup.flipY(fit.projection, _gpuShadowProjection);
+    _gpuShadowViewProjection.setProduct(_gpuShadowProjection, fit.view);
+    final block = _pipelines[Renderer3DPipelines.shadow].uniformBlock(
+      'Shadow',
+    )!;
+    final shadowUniforms = device.frameData(
+      (_writers.of(block)..matrix4(
+            block.offsetOf('light_view_projection')!,
+            _gpuShadowViewProjection,
+          ))
+          .bytes,
+    );
+    final pass = commands.beginPass(
+      GpuRenderTargets([
+        GpuColorTarget(map, clear: (1.0, 1.0, 1.0, 1.0)),
+      ], depth: GpuDepthTarget(depth)),
+    );
+    final uniformSkins = skinning == SkinningMode.uniforms;
+
+    // Switches to the pipeline of [skinned], [masked] draws when it isn't
+    // the one bound.
+    int? bound;
+    GpuMaterial? boundMask;
+    void use({required bool skinned, required bool masked}) {
+      final kind = (skinned ? 1 : 0) | (masked ? 2 : 0);
+      if (kind == bound) return;
+      bound = kind;
+      boundMask = null;
+      pass
+        ..setPipeline(_shadowPipeline(skinned: skinned, masked: masked))
+        ..setUniforms('Shadow', shadowUniforms)
+        ..setDepth()
+        ..setCull(GpuCull.none)
+        ..setBlend(GpuBlend.off);
+      if (skinned && !uniformSkins) {
+        pass.setTexture(
+          'joint_texture',
+          joints!,
+          sampler: GpuSampler.nearestClamp,
+          vertexStage: true,
+        );
+      }
+    }
+
+    void mask(GpuMaterial material) {
+      if (identical(boundMask, material)) return;
+      boundMask = material;
+      _bindShadowMask(pass, material);
+    }
+
+    var start = 0;
+    while (start < casters.length) {
+      final first = casters[start].$3;
+      final skinned = _skinned(first);
+      final masked = first.material.data.alphaMode == AlphaMode.mask;
+      var end = start + 1;
+      if (!(skinned && uniformSkins)) {
+        while (end < casters.length) {
+          final next = casters[end].$3;
+          if (!identical(next.primitive, first.primitive) ||
+              _skinned(next) != skinned ||
+              (next.material.data.alphaMode == AlphaMode.mask) != masked ||
+              (masked && !identical(next.material, first.material))) {
+            break;
+          }
+          end++;
+        }
+      }
+      use(skinned: skinned, masked: masked);
+      if (masked) mask(first.material);
+      final primitive = first.primitive;
+      pass.setVertexBuffer(0, primitive.vertices.view());
+      if (skinned) {
+        pass
+          ..setVertexBuffer(1, primitive.skin!.view())
+          ..setVertexBuffer(
+            2,
+            device.frameData(_instances(casters, start, end, skinned: true)),
+          );
+        if (uniformSkins) {
+          pass.setUniforms(
+            'Skin',
+            device.frameData(_paletteBlock(first.skin!)),
+          );
+        }
+      } else {
+        pass.setVertexBuffer(
+          1,
+          device.frameData(_instances(casters, start, end, skinned: false)),
+        );
+      }
+      pass
+        ..setIndexBuffer(primitive.indices.view(), primitive.indexType)
+        ..drawIndexed(primitive.indexCount, instances: end - start);
+      stats
+        ..drawCalls += 1
+        ..shadowDrawCalls += 1;
+      start = end;
+    }
+    for (final batch in batchCasters) {
+      final masked = batch.material.data.alphaMode == AlphaMode.mask;
+      use(skinned: false, masked: masked);
+      if (masked) mask(batch.material);
+      final primitive = batch.primitive;
+      pass
+        ..setVertexBuffer(0, primitive.vertices.view())
+        ..setVertexBuffer(1, _batchBuffer(batch))
+        ..setIndexBuffer(primitive.indices.view(), primitive.indexType)
+        ..drawIndexed(primitive.indexCount, instances: batch.count);
+      stats
+        ..drawCalls += 1
+        ..shadowDrawCalls += 1;
+    }
+    return map;
+  }
+
+  /// Binds what an alpha-masked caster is cut out by: [material]'s base
+  /// colour texture and alpha, its cutoff and its texture transform.
+  void _bindShadowMask(GpuPass pass, GpuMaterial material) {
+    final block = _pipelines[Renderer3DPipelines.shadowMasked].uniformBlock(
+      'ShadowMask',
+    )!;
+    final data = material.data;
+    final ref = _textureTransformOf(data);
+    final w = _writers.of(block)
+      ..vec4(
+        block.offsetOf('uv_transform')!,
+        ref.offset.$1,
+        ref.offset.$2,
+        ref.scale.$1,
+        ref.scale.$2,
+      )
+      ..vec4(
+        block.offsetOf('options')!,
+        data.alphaCutoff,
+        data.baseColor.$4,
+        ref.rotation,
+        0,
+      );
+    final (texture, sampler) = material.textures[0];
+    pass
+      ..setUniforms('ShadowMask', device.frameData(w.bytes))
+      ..setTexture('base_color_texture', texture, sampler: sampler);
+  }
+}

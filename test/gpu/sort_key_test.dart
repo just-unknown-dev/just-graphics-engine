@@ -1,19 +1,27 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:just_graphics_engine/src/gpu/sort_key.dart';
+import 'package:just_graphics_engine/gpu.dart';
 
 void main() {
-  int opaque({int phase = 1, int pipeline = 0, int material = 0, int mesh = 0, int depth = 0}) =>
-      SortKey.opaque(
-        phase: phase,
-        pipeline: pipeline,
-        material: material,
-        mesh: mesh,
-        depth: depth,
-      );
+  int opaque({
+    int phase = 1,
+    int pipeline = 0,
+    int material = 0,
+    int mesh = 0,
+    int depth = 0,
+  }) => SortKey.opaque(
+    phase: phase,
+    pipeline: pipeline,
+    material: material,
+    mesh: mesh,
+    depth: depth,
+  );
 
   test('fields order phase, pipeline, material, mesh, then depth', () {
     expect(opaque(phase: 0, pipeline: 4095), lessThan(opaque(phase: 1)));
-    expect(opaque(pipeline: 1), greaterThan(opaque(material: 65535, mesh: 4095, depth: 255)));
+    expect(
+      opaque(pipeline: 1),
+      greaterThan(opaque(material: 65535, mesh: 4095, depth: 255)),
+    );
     expect(opaque(material: 1), greaterThan(opaque(mesh: 4095, depth: 255)));
     expect(opaque(mesh: 1), greaterThan(opaque(depth: 255)));
     expect(opaque(depth: 3), greaterThan(opaque(depth: 2)));
@@ -33,8 +41,14 @@ void main() {
   });
 
   test('draws that differ only in depth share a batch', () {
-    expect(SortKey.batchOf(opaque(mesh: 7, depth: 0)), SortKey.batchOf(opaque(mesh: 7, depth: 200)));
-    expect(SortKey.batchOf(opaque(mesh: 7)), isNot(SortKey.batchOf(opaque(mesh: 8))));
+    expect(
+      SortKey.batchOf(opaque(mesh: 7, depth: 0)),
+      SortKey.batchOf(opaque(mesh: 7, depth: 200)),
+    );
+    expect(
+      SortKey.batchOf(opaque(mesh: 7)),
+      isNot(SortKey.batchOf(opaque(mesh: 8))),
+    );
   });
 
   test('transparent keys order by depth before pipeline', () {

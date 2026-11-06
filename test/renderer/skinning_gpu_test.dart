@@ -3,8 +3,10 @@ library;
 
 // Skinning and shadows on a real GPU: the bent bar draws where its joints
 // put it (both ways of getting palettes to the shader), and casters darken
-// the ground where the sun says.
+// the ground where the sun says — an alpha-masked one only where it is
+// solid.
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_dart/just_dart.dart';
@@ -16,7 +18,13 @@ import 'package:just_graphics_engine/testing.dart';
 const _size = 96;
 
 /// A box (glTF axes) of [x] × [y] × [z] metres, its bottom at [lift].
-GlbWriter _box(double x, double y, double z, {double lift = 0, List<double> rgba = const [0.8, 0.8, 0.8, 1]}) {
+GlbWriter _box(
+  double x,
+  double y,
+  double z, {
+  double lift = 0,
+  List<double> rgba = const [0.8, 0.8, 0.8, 1],
+}) {
   final positions = <double>[], normals = <double>[], indices = <int>[];
   const faces = [
     ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
@@ -29,9 +37,17 @@ GlbWriter _box(double x, double y, double z, {double lift = 0, List<double> rgba
   final half = [x / 2, y / 2, z / 2];
   for (final (n, u, v) in faces) {
     final base = positions.length ~/ 3;
-    for (final (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]) {
+    for (final (su, sv) in [
+      (-1.0, -1.0),
+      (1.0, -1.0),
+      (1.0, 1.0),
+      (-1.0, 1.0),
+    ]) {
       for (var c = 0; c < 3; c++) {
-        positions.add((n[c] + su * u[c] + sv * v[c]) * half[c] + (c == 1 ? half[1] + lift : 0));
+        positions.add(
+          (n[c] + su * u[c] + sv * v[c]) * half[c] +
+              (c == 1 ? half[1] + lift : 0),
+        );
         normals.add(n[c]);
       }
     }
@@ -46,11 +62,17 @@ GlbWriter _box(double x, double y, double z, {double lift = 0, List<double> rgba
       },
       'indices': w.addInts(indices, 'SCALAR', 5123, indices: true),
       'material': w.addMaterial({
-        'pbrMetallicRoughness': {'baseColorFactor': rgba, 'metallicFactor': 0, 'roughnessFactor': 0.9},
+        'pbrMetallicRoughness': {
+          'baseColorFactor': rgba,
+          'metallicFactor': 0,
+          'roughnessFactor': 0.9,
+        },
       }),
     },
   ]);
-  w.setScene([w.addNode({'mesh': mesh})]);
+  w.setScene([
+    w.addNode({'mesh': mesh}),
+  ]);
   return w;
 }
 
@@ -67,8 +89,8 @@ void main() {
     renderer = await Renderer3D.create(device);
   });
 
-  RenderView camera(Vector3 eye, Vector3 target) {
-    final view = RenderView()
+  Render3DView camera(Vector3 eye, Vector3 target) {
+    final view = Render3DView()
       ..width = _size
       ..height = _size;
     view.lookAt(eye, target);
@@ -77,16 +99,17 @@ void main() {
   }
 
   /// The pixel [p] (engine world) lands on.
-  (double, double) pixelOf(RenderView view, Vector3 p) {
+  (double, double) pixelOf(Render3DView view, Vector3 p) {
     final vp = Matrix4.identity()..setProduct(view.projection, view.view);
     final c = Vector3.zero();
     vp.transformPointInto(p, c);
     return ((c.x + 1) / 2 * _size, (c.y + 1) / 2 * _size);
   }
 
-  List<int> at(RgbaPixels px, (double, double) xy) => px.at(xy.$1.floor(), xy.$2.floor());
+  List<int> at(RgbaPixels px, (double, double) xy) =>
+      px.at(xy.$1.floor(), xy.$2.floor());
 
-  Future<RgbaPixels> draw(RenderScene scene, RenderView view) async {
+  Future<RgbaPixels> draw(Render3DScene scene, Render3DView view) async {
     final surface = device.createSurface(_size, _size);
     expect(await renderer.render(scene, view, surface), isTrue);
     return readPixels(surface.image!);
@@ -94,14 +117,20 @@ void main() {
 
   test('the null device reports the shaders as reflection does', () async {
     final library = await device.loadShaderLibrary('core.shaderbundle');
-    for (final MapEntry(key: name, value: blocks) in rendererNullShaders.entries) {
+    for (final MapEntry(key: name, value: blocks)
+        in rendererNullShaders.entries) {
       final shader = library[name];
       expect(shader, isNotNull, reason: name);
       for (final MapEntry(key: block, value: expected) in blocks.entries) {
         final real = shader!.uniformBlock(block);
         expect(real, isNotNull, reason: '$name $block');
-        expect(real!.sizeInBytes, expected.sizeInBytes, reason: '$name $block size');
-        for (final MapEntry(key: member, value: offset) in expected.offsets.entries) {
+        expect(
+          real!.sizeInBytes,
+          expected.sizeInBytes,
+          reason: '$name $block size',
+        );
+        for (final MapEntry(key: member, value: offset)
+            in expected.offsets.entries) {
           expect(real.offsetOf(member), offset, reason: '$name $block.$member');
         }
       }
@@ -112,14 +141,16 @@ void main() {
     late GpuModel bar;
     setUpAll(() async {
       if (skip != null) return;
-      bar = await renderer.uploader.upload(await loadModelData(skinnedBarGlb(halfWidth: 0.15), name: 'bar'));
+      bar = await renderer.uploader.upload(
+        await loadModelData(skinnedBarGlb(halfWidth: 0.15), name: 'bar'),
+      );
     });
 
     Future<RgbaPixels> bent(SkinningMode mode) async {
       renderer
         ..skinning = mode
         ..shadows.enabled = false;
-      final scene = RenderScene()..sun.direction.setValues(0.2, 1, 0.6);
+      final scene = Render3DScene()..sun.direction.setValues(0.2, 1, 0.6);
       final posed = PosedModel(bar);
       bar.clips['bend']!.sample(1, posed.pose);
       posed.update();
@@ -127,25 +158,43 @@ void main() {
       return draw(scene, camera(Vector3(0, -1, -4), Vector3(0, -1, 0)));
     }
 
-    test('the bent tip points along -X: red where it went, sky where it was', () async {
-      final view = camera(Vector3(0, -1, -4), Vector3(0, -1, 0));
-      final px = await bent(SkinningMode.texture);
-      final tip = at(px, pixelOf(view, Vector3(-0.75, -1, 0)));
-      final wasTip = at(px, pixelOf(view, Vector3(0, -1.8, 0)));
-      final foot = at(px, pixelOf(view, Vector3(0, -0.25, 0)));
-      // ignore: avoid_print
-      print('SKIN tip $tip wasTip $wasTip foot $foot ${renderer.stats}');
-      expect(tip[0], greaterThan(tip[2] + 40), reason: 'bent tip is red: $tip');
-      expect(foot[0], greaterThan(foot[2] + 40), reason: 'the foot stays: $foot');
-      expect(wasTip[2], greaterThan(wasTip[0]), reason: 'sky where the tip stood: $wasTip');
-      expect(renderer.stats.skinnedInstances, 1);
-    }, skip: skip);
+    test(
+      'the bent tip points along -X: red where it went, sky where it was',
+      () async {
+        final view = camera(Vector3(0, -1, -4), Vector3(0, -1, 0));
+        final px = await bent(SkinningMode.texture);
+        final tip = at(px, pixelOf(view, Vector3(-0.75, -1, 0)));
+        final wasTip = at(px, pixelOf(view, Vector3(0, -1.8, 0)));
+        final foot = at(px, pixelOf(view, Vector3(0, -0.25, 0)));
+        expect(
+          tip[0],
+          greaterThan(tip[2] + 40),
+          reason: 'bent tip is red: $tip',
+        );
+        expect(
+          foot[0],
+          greaterThan(foot[2] + 40),
+          reason: 'the foot stays: $foot',
+        );
+        expect(
+          wasTip[2],
+          greaterThan(wasTip[0]),
+          reason: 'sky where the tip stood: $wasTip',
+        );
+        expect(renderer.stats.skinnedInstances, 1);
+      },
+      skip: skip,
+    );
 
     test('palettes in uniforms draw the same picture', () async {
       final texture = await bent(SkinningMode.texture);
       final uniforms = await bent(SkinningMode.uniforms);
       final diff = compareImages(texture, uniforms, tolerance: 3);
-      expect(diff.differingPixels, lessThanOrEqualTo(_size * _size ~/ 200), reason: '$diff');
+      expect(
+        diff.differingPixels,
+        lessThanOrEqualTo(_size * _size ~/ 200),
+        reason: '$diff',
+      );
       renderer.skinning = SkinningMode.texture;
     }, skip: skip);
   });
@@ -154,12 +203,24 @@ void main() {
     late GpuModel ground, cube, bar;
     setUpAll(() async {
       if (skip != null) return;
-      ground = await renderer.uploader.upload(await loadModelData(_box(12, 0.2, 12, lift: -0.2).toGlb(), name: 'ground'));
-      cube = await renderer.uploader.upload(await loadModelData(_box(1, 1, 1, rgba: const [0.2, 0.4, 0.9, 1]).toGlb(), name: 'cube'));
-      bar = await renderer.uploader.upload(await loadModelData(skinnedBarGlb(halfWidth: 0.3), name: 'bar'));
+      ground = await renderer.uploader.upload(
+        await loadModelData(
+          _box(12, 0.2, 12, lift: -0.2).toGlb(),
+          name: 'ground',
+        ),
+      );
+      cube = await renderer.uploader.upload(
+        await loadModelData(
+          _box(1, 1, 1, rgba: const [0.2, 0.4, 0.9, 1]).toGlb(),
+          name: 'cube',
+        ),
+      );
+      bar = await renderer.uploader.upload(
+        await loadModelData(skinnedBarGlb(halfWidth: 0.3), name: 'bar'),
+      );
     });
 
-    RenderScene scene() => RenderScene()
+    Render3DScene scene() => Render3DScene()
       ..addModel(ground, Matrix4.identity())
       ..sun.direction.setValues(0, 1, 1)
       ..sun.direction.normalize();
@@ -173,14 +234,77 @@ void main() {
       final px = await draw(s, view);
       final shaded = at(px, pixelOf(view, Vector3(0, 0, 1.5)));
       final open = at(px, pixelOf(view, Vector3(-2.5, 0, 1.5)));
-      // ignore: avoid_print
-      print('SHADOW shaded $shaded open $open ${renderer.stats}');
-      expect(_luma(shaded), lessThan(_luma(open) * 0.85), reason: 'shaded $shaded, open $open');
+      expect(
+        _luma(shaded),
+        lessThan(_luma(open) * 0.85),
+        reason: 'shaded $shaded, open $open',
+      );
       renderer.shadows.enabled = false;
       final unshadowed = await draw(s, view);
       final same = at(unshadowed, pixelOf(view, Vector3(0, 0, 1.5)));
-      expect(_luma(same), greaterThan(_luma(open) * 0.85), reason: 'without shadows it is lit: $same');
+      expect(
+        _luma(same),
+        greaterThan(_luma(open) * 0.85),
+        reason: 'without shadows it is lit: $same',
+      );
       renderer.shadows.enabled = true;
+    }, skip: skip);
+
+    test('an alpha-masked caster shades the ground only where it is '
+        'solid', () async {
+      renderer.shadows
+        ..enabled = true
+        ..distance = 20;
+      // Solid on the left, cut out on the right.
+      final texture = device.createTexture(
+        const GpuTextureDesc(
+          width: 2,
+          height: 1,
+          format: GpuFormat.rgba8Srgb,
+          storage: GpuStorage.host,
+        ),
+      );
+      texture.upload(
+        Uint8List.fromList([
+          255, 255, 255, 255, 255, 255, 255, 0, //
+        ]).buffer.asByteData(),
+      );
+      final leaf = renderer.uploader.material(
+        const Material3DData(alphaMode: AlphaMode.mask, doubleSided: true),
+        baseColor: (texture, GpuSampler.nearestClamp),
+      );
+      // A 2 m square 1 m above the ground (-Y is up), its texture spread
+      // over it once: solid on its -X half.
+      final square = renderer.uploader.uploadPrimitive(
+        (MeshBuilder()..face(
+              const [(-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1)],
+              0,
+              -1,
+              0,
+              stretch: true,
+            ))
+            .build()
+            .toPrimitive(),
+      );
+      final s = scene()
+        ..instances.add(MeshInstance(square, leaf, Matrix4.identity()));
+      final view = camera(Vector3(0, -3, -6), Vector3(0, 0, 1));
+      final px = await draw(s, view);
+      // The sun goes down and along +Z: a point of the square at z casts
+      // onto the ground at z + 1.
+      final solid = at(px, pixelOf(view, Vector3(-0.5, 0, 1.2)));
+      final cut = at(px, pixelOf(view, Vector3(0.5, 0, 1.2)));
+      final open = at(px, pixelOf(view, Vector3(-3, 0, 1.2)));
+      expect(
+        _luma(solid),
+        lessThan(_luma(open) * 0.85),
+        reason: 'under the solid half $solid, open $open',
+      );
+      expect(
+        _luma(cut),
+        greaterThan(_luma(open) * 0.85),
+        reason: 'under the cut-out half $cut, open $open',
+      );
     }, skip: skip);
 
     test('a skinned caster shades the ground where its pose puts it', () async {
@@ -197,9 +321,11 @@ void main() {
 
       final straight = await groundBeside(false);
       final bent = await groundBeside(true);
-      // ignore: avoid_print
-      print('SKIN SHADOW straight $straight bent $bent');
-      expect(_luma(bent), lessThan(_luma(straight) * 0.85), reason: 'bent $bent, straight $straight');
+      expect(
+        _luma(bent),
+        lessThan(_luma(straight) * 0.85),
+        reason: 'bent $bent, straight $straight',
+      );
     }, skip: skip);
   });
 }

@@ -3,7 +3,7 @@ import 'package:just_dart/just_dart.dart';
 /// The one place the engine's clip space meets Flutter GPU's.
 ///
 /// The renderer's projections put y **down** in clip space
-/// (`JustMatrix4.setPerspectiveYDown`), the way a 2-D canvas works. Flutter GPU puts clip-space +Y at the **top** of the image
+/// (`Matrix4Transforms.setPerspectiveYDown`), the way a 2-D canvas works. Flutter GPU puts clip-space +Y at the **top** of the image
 /// (measured; see ARCHITECTURE.md). The renderer multiplies every projection
 /// by a y flip once, here, instead of every shader knowing about it.
 ///

@@ -1,0 +1,526 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:just_dart/just_dart.dart';
+
+import '../assets/model_data.dart';
+import '../gpu/gpu.dart';
+import 'gpu_model.dart';
+import 'instance_batch.dart';
+import 'lighting_3d.dart';
+import 'overlay_draw.dart';
+import 'render_3d_scene.dart';
+import 'render_3d_view.dart';
+import 'renderer_3d_pipelines.dart';
+import 'skinning.dart';
+import 'sun_shadows.dart';
+
+part 'draw_lists.dart';
+part 'editor_lines.dart';
+part 'frame_uniforms.dart';
+part 'joint_palettes.dart';
+part 'post_process_3d.dart';
+part 'shadow_pass.dart';
+
+/// How the renderer draws the scene: as it looks, flat-lit to read shapes
+/// by, or as lines only.
+enum Render3DViewMode {
+  /// Lit, shadowed, as the game draws it.
+  lit,
+
+  /// Colours only, shaded a little by facing so shapes read: no lights or
+  /// shadows.
+  unlit,
+
+  /// Every edge, nothing filled.
+  wireframe,
+}
+
+/// The glow around bright things (HDR only).
+final class BloomSettings {
+  /// Whether it is drawn. Off by default: it costs a chain of small passes.
+  bool enabled = false;
+
+  /// How bright (linear, before exposure) light must be to glow.
+  double threshold = 1.0;
+
+  /// How gently light past the threshold starts to glow, 0..1.
+  double knee = 0.5;
+
+  /// How strong the glow is.
+  double intensity = 0.6;
+
+  /// How many halvings the blur goes through (how wide it spreads), 1..8.
+  int levels = 5;
+}
+
+/// What the last frame did.
+final class Render3DStats {
+  /// Draw calls issued, the shadow pass's included.
+  int drawCalls = 0;
+
+  /// Draw calls of the shadow pass.
+  int shadowDrawCalls = 0;
+
+  /// Instances drawn.
+  int instances = 0;
+
+  /// Of [instances], how many were skinned.
+  int skinnedInstances = 0;
+
+  /// Instances drawn into the shadow map.
+  int shadowCasters = 0;
+
+  /// Triangles drawn (not counting the shadow pass).
+  int triangles = 0;
+
+  /// Instances skipped by frustum culling.
+  int culled = 0;
+
+  /// Instance batches drawn (each one call, its instances counted in
+  /// [instances]).
+  int batches = 0;
+
+  /// Point and spot lights used.
+  int lights = 0;
+
+  /// Joints uploaded.
+  int joints = 0;
+
+  @override
+  String toString() =>
+      'Render3DStats(draws $drawCalls (shadow $shadowDrawCalls), instances '
+      '$instances (skinned $skinnedInstances), casters $shadowCasters, '
+      'triangles $triangles, culled $culled, batches $batches, lights $lights, '
+      'joints $joints)';
+}
+
+/// One draw of a frame's lists: its sort key, its squared distance from
+/// the camera (transparent draws go back to front by it), and the instance.
+typedef _Draw = (int, double, MeshInstance);
+
+/// The uniforms and textures every lit draw of a frame binds.
+final class _LitBindings {
+  _LitBindings(
+    this.frame,
+    this.lights,
+    this.shadowMap,
+    this.shadowMap2,
+    this.joints,
+    this.environment,
+  );
+
+  final GpuBufferView frame;
+  final GpuBufferView lights;
+  final GpuTexture shadowMap;
+  final GpuTexture shadowMap2;
+
+  /// The environment cube (a black one when there is none).
+  final GpuTexture environment;
+  final GpuTexture? joints;
+}
+
+/// A batch's instances as uploaded by one renderer, and of which revision.
+final class _BatchUpload {
+  _BatchUpload(this.buffer, this.revision);
+
+  final GpuBuffer buffer;
+  final int revision;
+}
+
+/// Forward renderer for [Render3DScene]s: physically based lighting from a
+/// sun (with two cascades of shadow maps), up to 8 point/spot lights and a
+/// hemisphere ambient; skinned meshes; a gradient sky; HDR with 4x MSAA and
+/// ACES tonemapping where the device can.
+///
+/// The passes live in parts of this library: the draw lists
+/// (`draw_lists.dart`), the shadow pass (`shadow_pass.dart`), joint
+/// palettes (`joint_palettes.dart`), uniform blocks (`frame_uniforms.dart`),
+/// bloom, tonemapping and FXAA (`post_process_3d.dart`) and an editor's
+/// lines (`editor_lines.dart`).
+final class Renderer3D {
+  Renderer3D._(this.device, this._pipelines, this.defaults)
+    : targets = RenderTargetPool(device),
+      uploader = ModelUploader(device, defaults),
+      skinning = device.caps.floatTextures
+          ? SkinningMode.texture
+          : SkinningMode.uniforms,
+      _fullscreen = device.createBuffer(
+        Float32List.fromList([-1, -1, 3, -1, -1, 3]).buffer.asByteData(),
+      );
+
+  /// Creates a renderer on [device], loading and creating every pipeline
+  /// up front.
+  static Future<Renderer3D> create(GpuDevice device) async {
+    final pipelines = await PipelineSet.load(
+      device,
+      'core.shaderbundle',
+      Renderer3DPipelines.all,
+    );
+    return Renderer3D._(device, pipelines, DefaultTextures(device));
+  }
+
+  /// A renderer on [device], or on this platform's GPU when that is null —
+  /// or null, after telling [onUnsupported] why, where there is no Flutter
+  /// GPU (see [createGpuDevice]) or the renderer fails to start.
+  ///
+  /// ```dart
+  /// String? reason;
+  /// final renderer = await Renderer3D.tryCreate(onUnsupported: (r) => reason = r);
+  /// ```
+  static Future<Renderer3D?> tryCreate({
+    GpuDevice? device,
+    void Function(String reason)? onUnsupported,
+  }) async {
+    final gpu = device ?? createGpuDevice(onUnsupported: onUnsupported);
+    if (gpu == null) return null;
+    try {
+      return await create(gpu);
+    } on Object catch (error) {
+      onUnsupported?.call('The 3D renderer could not start: $error');
+      return null;
+    }
+  }
+
+  /// The device it draws with.
+  final GpuDevice device;
+
+  /// Intermediate targets, reused frame to frame.
+  final RenderTargetPool targets;
+
+  /// Stand-ins for missing material maps.
+  final DefaultTextures defaults;
+
+  /// Uploads models for this renderer.
+  final ModelUploader uploader;
+
+  final PipelineSet _pipelines;
+  final GpuBuffer _fullscreen;
+
+  /// What the last [render] did.
+  final Render3DStats stats = Render3DStats();
+
+  /// Whether to multisample (when the device can).
+  bool msaa = true;
+
+  /// The sun's shadows.
+  final ShadowSettings shadows = ShadowSettings();
+
+  /// Glow around bright things.
+  final BloomSettings bloom = BloomSettings();
+
+  /// Smooths edges after tonemapping (HDR only): for devices that draw
+  /// without MSAA ([msaa] off, or not supported).
+  bool fxaa = false;
+
+  /// How the scene is drawn: lit, as the game draws it; unlit, to read
+  /// shapes by; or as edges only (an editor's views).
+  Render3DViewMode viewMode = Render3DViewMode.lit;
+
+  /// A slice through the scene: nothing on the far side of the plane —
+  /// (normal x, y, z, distance along it) — is drawn. Null for none.
+  (double, double, double, double)? clipPlane;
+
+  /// The colour [Render3DViewMode.wireframe] draws edges in.
+  (double, double, double, double) wireColor = (0.78, 0.82, 0.88, 0.85);
+
+  /// How joint palettes reach the GPU: a texture where the device can read
+  /// float textures in the vertex stage, else uniform blocks.
+  SkinningMode skinning;
+
+  /// Joints per row of the joint texture (three texels each).
+  static const int jointsPerRow = 256;
+
+  /// How many frames may be submitted and not yet finished by the GPU
+  /// before [isBusy]: a caller drawing every vsync skips a frame while it
+  /// is, so a GPU that falls behind doesn't queue frames (each holding a
+  /// surface texture and its frame data) without end.
+  int maxFramesInFlight = 2;
+
+  /// Frames [render] submitted that the GPU has not finished.
+  int get framesInFlight => _inFlight;
+
+  /// Whether [maxFramesInFlight] frames are on the GPU: draw again once
+  /// one finishes (show the last image meanwhile). [render] itself never
+  /// refuses.
+  bool get isBusy => _inFlight >= maxFramesInFlight;
+
+  // Scratch, reused every frame.
+  final Matrix4 _engineViewProjection = Matrix4.identity();
+  final Matrix4 _gpuProjection = Matrix4.identity();
+  final Matrix4 _gpuViewProjection = Matrix4.identity();
+  final Matrix4 _gpuShadowProjection = Matrix4.identity();
+  final Matrix4 _gpuShadowViewProjection = Matrix4.identity();
+  final Matrix4 _inverse = Matrix4.identity();
+  final Frustum _frustum = Frustum();
+  final Vector3 _centre = Vector3.zero();
+  final ShadowFitter _fitter = ShadowFitter();
+  final List<ShadowFit> _shadowFits = [ShadowFit(), ShadowFit()];
+  final List<GpuTexture> _shadowMaps = [];
+  final List<GpuTexture> _bloomLevels = [];
+  int _cascades = 0;
+  double _cascadeSplit = 0;
+  final List<_Draw> _opaque = [];
+  final List<_Draw> _transparent = [];
+  final List<List<_Draw>> _casters = [[], []];
+  final Map<GpuMaterial, int> _materialIds = {};
+  final Map<GpuPrimitive, int> _primitiveIds = {};
+  final List<InstanceBatch> _batches = [];
+  final List<List<InstanceBatch>> _batchCasters = [[], []];
+  final Float32List _single = Float32List(kSkinnedInstanceFloats);
+  Float32List _instanceData = Float32List(kSkinnedInstanceFloats * 256);
+  final _UniformWriters _writers = _UniformWriters();
+  final _LightRanking _ranking = _LightRanking();
+
+  // Renderer bookkeeping kept off the objects it draws, so two renderers
+  // (two devices) never mix theirs: a material's uniform block, a batch's
+  // uploaded instances.
+  final Expando<GpuBuffer> _materialUniforms = Expando('material uniforms');
+  final Expando<_BatchUpload> _batchUploads = Expando('batch instances');
+
+  // The frame's joint palettes and where each starts in the joint texture.
+  final List<SkinPalette> _palettes = [];
+  final Map<SkinPalette, int> _paletteTexels = Map.identity();
+  Float32List _jointData = Float32List(0);
+  // Joint textures the GPU has finished drawing with, free to write again:
+  // a frame takes one and gives it back once drawn. Frames drawn faster
+  // than the GPU runs them (an editor's views, each a frame) each have
+  // their own.
+  final List<GpuTexture> _spareJoints = [];
+  int _inFlight = 0;
+
+  bool _skinned(MeshInstance i) => i.skin != null && i.primitive.skin != null;
+
+  /// Draws [scene] seen from [view] into a new frame of [surface] and
+  /// presents it. Completes when the GPU has finished.
+  ///
+  /// [frame] names the displayed frame the view is drawn in (an engine's
+  /// frame number): views drawn in one displayed frame share it, so the
+  /// intermediate targets they use are kept for
+  /// [RenderTargetPool.keepFrames] displayed frames, not renders.
+  ///
+  /// If recording fails, the frame is given back unpresented, what it held
+  /// is let go of, and the error is rethrown.
+  Future<bool> render(
+    Render3DScene scene,
+    Render3DView view,
+    GpuSurface surface, {
+    int? frame,
+  }) {
+    final caps = device.caps;
+    final hdr = caps.hdrRenderTarget;
+    final width = math.max(1, view.width), height = math.max(1, view.height);
+    if (surface.width != width || surface.height != height) {
+      surface.resize(width, height);
+    }
+
+    device.beginFrame();
+    _resetStats();
+    _engineViewProjection.setProduct(view.projection, view.view);
+    _frustum.setFromViewProjection(_engineViewProjection);
+    ClipFixup.flipY(view.projection, _gpuProjection);
+    _gpuViewProjection.setProduct(_gpuProjection, view.view);
+
+    _collect(scene, view);
+    _fitShadows(scene, view);
+    final joints = skinning == SkinningMode.texture
+        ? _packPalettes(scene)
+        : null;
+
+    GpuSurfaceFrame? target;
+    GpuCommands? commands;
+    try {
+      final frameUniforms = device.frameData(
+        _frameBlock(scene, view, toDisplay: !hdr, shadowed: _cascades > 0),
+      );
+      final lightUniforms = device.frameData(_lightsBlock(scene, view));
+      target = surface.acquire();
+      commands = device.commands();
+      _record(
+        commands,
+        target,
+        scene,
+        view,
+        joints,
+        frameUniforms,
+        lightUniforms,
+        width,
+        height,
+      );
+    } on Object {
+      target?.discard();
+      commands?.abandon();
+      targets.endFrame(frame: frame);
+      if (joints != null) _returnJoints(joints);
+      rethrow;
+    }
+
+    final Future<bool> done;
+    try {
+      done = commands.submit(present: target);
+    } finally {
+      targets.endFrame(frame: frame);
+    }
+    _inFlight++;
+    unawaited(
+      done.then(
+        (_) {
+          _inFlight--;
+          if (joints != null) _returnJoints(joints);
+        },
+        onError: (Object _) {
+          _inFlight--;
+        },
+      ),
+    );
+    return done;
+  }
+
+  /// Records a frame's passes: shadow maps, the scene, the sky, lines,
+  /// then bloom, tonemapping and FXAA.
+  void _record(
+    GpuCommands commands,
+    GpuSurfaceFrame target,
+    Render3DScene scene,
+    Render3DView view,
+    GpuTexture? joints,
+    GpuBufferView frameUniforms,
+    GpuBufferView lightUniforms,
+    int width,
+    int height,
+  ) {
+    final caps = device.caps;
+    final hdr = caps.hdrRenderTarget;
+    final samples = msaa && caps.msaa ? 4 : 1;
+    _shadowMaps.clear();
+    for (var c = 0; c < _cascades; c++) {
+      _shadowMaps.add(
+        _shadowPass(
+          commands,
+          joints,
+          _shadowFits[c],
+          _casters[c],
+          _batchCasters[c],
+        ),
+      );
+    }
+    final env = scene.environment;
+    final bindings = _LitBindings(
+      frameUniforms,
+      lightUniforms,
+      _shadowMaps.isEmpty ? defaults.white : _shadowMaps[0],
+      _shadowMaps.length > 1 ? _shadowMaps[1] : defaults.white,
+      joints,
+      env.map?.texture ?? defaults.blackCube,
+    );
+
+    final clear = (
+      env.clearColor.$1,
+      env.clearColor.$2,
+      env.clearColor.$3,
+      1.0,
+    );
+    final colorFormat = hdr ? GpuFormat.rgba16f : target.texture.desc.format;
+    final depth = targets.acquire(
+      GpuTextureDesc(
+        width: width,
+        height: height,
+        format: caps.depthFormat,
+        storage: GpuStorage.transient,
+        samples: samples,
+        renderTarget: true,
+        shaderRead: false,
+      ),
+    );
+    // Where the scene is resolved to: an HDR texture, or the surface itself.
+    final GpuTexture resolved = hdr
+        ? targets.acquire(
+            GpuTextureDesc(
+              width: width,
+              height: height,
+              format: GpuFormat.rgba16f,
+              renderTarget: true,
+            ),
+          )
+        : target.texture;
+    final GpuColorTarget color = samples > 1
+        ? GpuColorTarget(
+            targets.acquire(
+              GpuTextureDesc(
+                width: width,
+                height: height,
+                format: colorFormat,
+                storage: GpuStorage.transient,
+                samples: samples,
+                renderTarget: true,
+                shaderRead: false,
+              ),
+            ),
+            clear: clear,
+            resolve: resolved,
+            store: GpuStore.resolve,
+          )
+        : GpuColorTarget(resolved, clear: clear);
+
+    final pass = commands.beginPass(
+      GpuRenderTargets([color], depth: GpuDepthTarget(depth)),
+    );
+    final filled = viewMode != Render3DViewMode.wireframe;
+    if (filled) {
+      _drawList(pass, _opaque, bindings, transparent: false);
+      _drawBatches(pass, bindings);
+    }
+    if (env.sky) _drawSky(pass, scene, view, toDisplay: !hdr);
+    if (filled && _transparent.isNotEmpty) {
+      _drawList(pass, _transparent, bindings, transparent: true);
+    }
+    // Lines last: a wireframe's every edge, then what is drawn over the
+    // scene (a selection's highlight).
+    if (!filled) _drawWireframe(pass, joints);
+    if (scene.overlays.isNotEmpty) _drawOverlays(pass, scene.overlays, joints);
+
+    if (hdr) _postProcess(commands, target, resolved, env, width, height);
+  }
+
+  void _drawSky(
+    GpuPass pass,
+    Render3DScene scene,
+    Render3DView view, {
+    required bool toDisplay,
+  }) {
+    final sky = _pipelines[Renderer3DPipelines.sky];
+    final env = scene.environment;
+    pass
+      ..setPipeline(sky)
+      ..setUniforms(
+        'Sky',
+        device.frameData(_skyBlock(sky, scene, view, toDisplay: toDisplay)),
+      )
+      ..setTexture(
+        'environment_texture',
+        env.map?.texture ?? defaults.blackCube,
+        sampler: GpuSampler.linearClamp,
+      )
+      ..setVertexBuffer(0, _fullscreen.view())
+      ..setDepth(write: false, compare: GpuCompare.lessEqual)
+      ..setCull(GpuCull.none)
+      ..setBlend(GpuBlend.off)
+      ..draw(3);
+    stats.drawCalls++;
+  }
+
+  void _resetStats() {
+    stats
+      ..drawCalls = 0
+      ..shadowDrawCalls = 0
+      ..instances = 0
+      ..skinnedInstances = 0
+      ..shadowCasters = 0
+      ..triangles = 0
+      ..culled = 0
+      ..batches = 0
+      ..lights = 0
+      ..joints = 0;
+  }
+}

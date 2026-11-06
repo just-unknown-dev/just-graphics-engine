@@ -1,16 +1,4 @@
 {
-    "UnlitVertex": {
-        "type": "vertex",
-        "file": "shaders/core/unlit.vert"
-    },
-    "UnlitFragment": {
-        "type": "fragment",
-        "file": "shaders/core/unlit.frag"
-    },
-    "InstancedVertex": {
-        "type": "vertex",
-        "file": "shaders/core/instanced.vert"
-    },
     "ColorFragment": {
         "type": "fragment",
         "file": "shaders/core/color.frag"
@@ -47,6 +35,22 @@
         "type": "fragment",
         "file": "shaders/core/shadow.frag"
     },
+    "ShadowMaskedVertex": {
+        "type": "vertex",
+        "file": "shaders/core/shadow_masked.vert"
+    },
+    "ShadowSkinnedMaskedVertex": {
+        "type": "vertex",
+        "file": "shaders/core/shadow_skinned_masked.vert"
+    },
+    "ShadowSkinnedUniformMaskedVertex": {
+        "type": "vertex",
+        "file": "shaders/core/shadow_skinned_uniform_masked.vert"
+    },
+    "ShadowMaskedFragment": {
+        "type": "fragment",
+        "file": "shaders/core/shadow_masked.frag"
+    },
     "FullscreenVertex": {
         "type": "vertex",
         "file": "shaders/core/fullscreen.vert"
@@ -74,5 +78,13 @@
     "WireVertex": {
         "type": "vertex",
         "file": "shaders/core/wire.vert"
+    },
+    "WireSkinnedVertex": {
+        "type": "vertex",
+        "file": "shaders/core/wire_skinned.vert"
+    },
+    "WireSkinnedUniformVertex": {
+        "type": "vertex",
+        "file": "shaders/core/wire_skinned_uniform.vert"
     }
 }

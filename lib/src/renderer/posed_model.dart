@@ -2,9 +2,9 @@ import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
 
-import '../assets/animation_clip.dart';
+import '../assets/pose.dart';
 import 'gpu_model.dart';
-import 'render_scene.dart';
+import 'render_3d_scene.dart';
 import 'skinning.dart';
 
 /// One placed copy of a model in a pose of its own: what an animated
@@ -12,7 +12,7 @@ import 'skinning.dart';
 ///
 /// Set [pose] (sample clips into it), call [update], then [place] with the
 /// model root's world matrix: the instances it was added with
-/// (`RenderScene.addModel(..., posed: this)`) move with its nodes, and
+/// (`Render3DScene.addModel(..., posed: this)`) move with its nodes, and
 /// skinned ones with its joints.
 final class PosedModel {
   /// [model] in its rest pose.

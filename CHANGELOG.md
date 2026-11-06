@@ -1,4 +1,6 @@
-## 0.2.0-dev.1
+## 0.1.0
+
+The first release that isn't a dev release: from here its API follows semantic versioning (in 0.x, a breaking change moves the minor version). It is made for Flutter 3.47 — Flutter GPU is a preview, so each release targets one Flutter minor series (see the README's "Flutter versions"). Verified on Windows, Android (Vulkan) and the web; Linux, iOS and macOS are untested.
 
 The package laid out by feature with one barrel per folder, its 3-D names tagged, `Renderer3D` split into parts, and a round of fixes: textures keep straight alpha, cooked models know when they are stale, alpha-masked casters cut their shadows out, mirrored models draw the right way out. Requires just_dart ^0.3.0.
 

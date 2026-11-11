@@ -142,7 +142,22 @@ ModelData gltfToModel(
       final primitive = _primitive(reader, p, warnings, meshName ?? 'mesh $i');
       if (primitive != null) primitives.add(primitive);
     }
-    meshes.add(MeshData(meshName, primitives));
+    final extras = mesh['extras'];
+    final names = extras is Map ? extras['targetNames'] : null;
+    meshes.add(
+      MeshData(
+        meshName,
+        primitives,
+        weights: [
+          for (final w in (mesh['weights'] as List<dynamic>? ?? const []))
+            if (w is num) w.toDouble(),
+        ],
+        targetNames: [
+          if (names is List)
+            for (final n in names) n is String ? n : '$n',
+        ],
+      ),
+    );
   }
 
   final nodeList = list('nodes');
@@ -157,6 +172,10 @@ ModelData gltfToModel(
       i,
       reader,
       nodes.length,
+      (node) {
+        final m = nodes[node].mesh;
+        return m == null || m >= meshes.length ? 0 : meshes[m].targetCount;
+      },
       warnings,
     );
     if (animation != null) animations.add(animation);
@@ -371,18 +390,36 @@ SkinData _skin(Map<String, dynamic> skin, AccessorReader reader) {
 /// The names of the clips [gltfToModel] makes of glTF [json]'s animations,
 /// in order: an animation's own name, or `animation <index>` for one with
 /// none; one that moves nothing the loader animates (no channel on a node
-/// with a translation, rotation or scale) makes no clip. Reads nothing but
-/// the JSON.
+/// it has — weights only on a node whose mesh has morph targets) makes no
+/// clip. Reads nothing but the JSON.
 @internal
 List<String> gltfClipNames(Map<String, dynamic> json) {
-  final nodeCount = (json['nodes'] as List<dynamic>? ?? const []).length;
+  final nodes = (json['nodes'] as List<dynamic>? ?? const [])
+      .cast<Map<String, dynamic>>();
+  final meshes = (json['meshes'] as List<dynamic>? ?? const []);
+  bool morphs(int node) {
+    final m = nodes[node]['mesh'];
+    if (m is! int || m >= meshes.length) return false;
+    final mesh = meshes[m] as Map<String, dynamic>;
+    return (mesh['primitives'] as List<dynamic>? ?? const []).any(
+      (p) => ((p as Map)['targets'] as List?)?.isNotEmpty ?? false,
+    );
+  }
+
+  bool plays(Map<String, dynamic> c) {
+    final path = _channelPath(c, nodes.length);
+    if (!_played(path)) return false;
+    if (path != AnimationPath.weights) return true;
+    return morphs((c['target'] as Map<String, dynamic>)['node'] as int);
+  }
+
   final animations = (json['animations'] as List<dynamic>? ?? const [])
       .cast<Map<String, dynamic>>();
   return [
     for (var i = 0; i < animations.length; i++)
       if ((animations[i]['channels'] as List<dynamic>? ?? const [])
           .cast<Map<String, dynamic>>()
-          .any((c) => _played(_channelPath(c, nodeCount))))
+          .any(plays))
         _animationName(animations[i], i),
   ];
 }
@@ -406,15 +443,15 @@ AnimationPath? _channelPath(Map<String, dynamic> c, int nodeCount) {
   };
 }
 
-/// Whether the loader animates [path]: morph target weights are not yet.
-bool _played(AnimationPath? path) =>
-    path != null && path != AnimationPath.weights;
+/// Whether the loader animates [path]: every path it knows.
+bool _played(AnimationPath? path) => path != null;
 
 AnimationData? _animation(
   Map<String, dynamic> a,
   int index,
   AccessorReader reader,
   int nodeCount,
+  int Function(int node) targetsOf,
   List<String> warnings,
 ) {
   final name = _animationName(a, index);
@@ -428,12 +465,19 @@ AnimationData? _animation(
     final path = _channelPath(c, nodeCount);
     if (path == null) continue;
     final node = (c['target'] as Map<String, dynamic>)['node'] as int;
-    if (!_played(path)) {
-      warnings.add('$name: morph target weights are not animated yet.');
-      continue;
-    }
     final sampler = c['sampler'] as int;
-    widths[sampler] = path == AnimationPath.rotation ? 4 : 3;
+    if (path == AnimationPath.weights) {
+      final targets = targetsOf(node);
+      if (targets == 0) {
+        warnings.add(
+          '$name: node $node has no morph targets; its weights are skipped.',
+        );
+        continue;
+      }
+      widths[sampler] = targets;
+    } else {
+      widths[sampler] = path == AnimationPath.rotation ? 4 : 3;
+    }
     channels.add(
       AnimationChannelData(sampler: sampler, node: node, path: path),
     );
@@ -565,6 +609,27 @@ PrimitiveData? _primitive(
   var uvs = read('TEXCOORD_0', 2);
   var colors = read('COLOR_0', 4);
   var skin = _skinAttributes(read('JOINTS_0', 4), read('WEIGHTS_0', 4), count);
+  // Morph targets: each a position and a normal offset per vertex.
+  final targets = <MorphTargetData>[];
+  for (final t
+      in (p['targets'] as List<dynamic>? ?? const [])
+          .cast<Map<String, dynamic>>()) {
+    Float32List? delta(String key) {
+      final index = t[key] as int?;
+      if (index == null) return null;
+      final values = reader.floats(index);
+      if (reader.width(index) != 3 || values.length < count * 3) {
+        warnings.add('$meshName: a morph target\'s $key is not one VEC3 per '
+            'vertex; ignored.');
+        return null;
+      }
+      return values;
+    }
+
+    targets.add(
+      MorphTargetData(positions: delta('POSITION'), normals: delta('NORMAL')),
+    );
+  }
 
   final indexAccessor = p['indices'] as int?;
   var indices = indexAccessor != null
@@ -595,6 +660,14 @@ PrimitiveData? _primitive(
     colors = hadColors ? expand(colors, 4) : null;
     tangents = hadTangents ? expand(tangents, 4) : null;
     skin = hadSkin ? expand(skin, kSkinFloats) : null;
+    // Normals are flat (worked out from the positions), so targets keep
+    // only their moves.
+    for (var t = 0; t < targets.length; t++) {
+      final moves = targets[t].positions;
+      targets[t] = MorphTargetData(
+        positions: moves == null ? null : expand(moves, 3),
+      );
+    }
     count = indices.length;
     normals = _flatNormals(positions);
     indices = Uint32List.fromList(List<int>.generate(count, (i) => i));
@@ -651,6 +724,7 @@ PrimitiveData? _primitive(
     bounds: bounds,
     hasTangents: tangents != null,
     skin: skin,
+    targets: targets,
   );
 }
 

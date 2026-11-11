@@ -153,25 +153,41 @@ final class ModelImportSettings {
 
     final meshes = [
       for (final mesh in data.meshes)
-        MeshData(mesh.name, [
-          for (final p in mesh.primitives)
-            PrimitiveData(
-              vertices: () {
-                final v = Float32List.fromList(p.vertices);
-                for (var i = 0; i + 2 < v.length; i += kVertexFloats) {
-                  v[i] *= s;
-                  v[i + 1] *= s;
-                  v[i + 2] *= s;
-                }
-                return v;
-              }(),
-              indices: p.indices,
-              material: p.material,
-              bounds: box(p.bounds),
-              hasTangents: p.hasTangents,
-              skin: p.skin,
-            ),
-        ]),
+        MeshData(
+          mesh.name,
+          [
+            for (final p in mesh.primitives)
+              PrimitiveData(
+                vertices: () {
+                  final v = Float32List.fromList(p.vertices);
+                  for (var i = 0; i + 2 < v.length; i += kVertexFloats) {
+                    v[i] *= s;
+                    v[i + 1] *= s;
+                    v[i + 2] *= s;
+                  }
+                  return v;
+                }(),
+                indices: p.indices,
+                material: p.material,
+                bounds: box(p.bounds),
+                hasTangents: p.hasTangents,
+                skin: p.skin,
+                targets: [
+                  for (final t in p.targets)
+                    MorphTargetData(
+                      positions: t.positions == null
+                          ? null
+                          : Float32List.fromList([
+                              for (final d in t.positions!) d * s,
+                            ]),
+                      normals: t.normals,
+                    ),
+                ],
+              ),
+          ],
+          weights: mesh.weights,
+          targetNames: mesh.targetNames,
+        ),
     ];
     final nodes = [
       for (final n in data.nodes)

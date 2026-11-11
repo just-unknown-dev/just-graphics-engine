@@ -37,6 +37,34 @@ final class Pose {
   /// x, y, z per node.
   final Float32List scales;
 
+  /// Morph target weights — face shapes — of every node whose mesh has
+  /// targets, each node's in a run ([morphOffsets]); empty until [setRest]
+  /// meets a model with any.
+  Float32List weights = Float32List(0);
+
+  /// Per node, where its weights start in [weights]; -1 for none. Empty
+  /// with no weights.
+  Int32List morphOffsets = Int32List(0);
+
+  /// Per node, how many weights it has.
+  Int32List morphCounts = Int32List(0);
+
+  /// Takes [layout] for [weights], at its rest values, unless it has it.
+  void _morphLayout(MorphLayout layout) {
+    if (identical(morphOffsets, layout.offsets)) return;
+    morphOffsets = layout.offsets;
+    morphCounts = layout.counts;
+    weights = Float32List.fromList(layout.defaults);
+  }
+
+  /// Takes [other]'s weights' layout, unless it has it.
+  void _morphLayoutOf(Pose other) {
+    if (identical(morphOffsets, other.morphOffsets)) return;
+    morphOffsets = other.morphOffsets;
+    morphCounts = other.morphCounts;
+    weights = Float32List(other.weights.length);
+  }
+
   /// Every node back to [model]'s rest pose. A node the file gave as a
   /// matrix keeps identity values here (it is never animated).
   void setRest(ModelData model) {
@@ -54,6 +82,10 @@ final class Pose {
       scales[n * 3 + 1] = s?.y ?? 1;
       scales[n * 3 + 2] = s?.z ?? 1;
     }
+    final layout = model.morphs;
+    if (layout.length == 0 && weights.isEmpty) return;
+    _morphLayout(layout);
+    weights.setAll(0, layout.defaults);
   }
 
   /// Copies [other].
@@ -61,6 +93,8 @@ final class Pose {
     translations.setAll(0, other.translations);
     rotations.setAll(0, other.rotations);
     scales.setAll(0, other.scales);
+    _morphLayoutOf(other);
+    weights.setAll(0, other.weights);
   }
 
   /// This pose blended from [a] towards [b] by [t] (0 = [a], 1 = [b]):
@@ -95,6 +129,12 @@ final class Pose {
       rotations[o + 1] = y;
       rotations[o + 2] = z;
       rotations[o + 3] = w;
+    }
+    if (a.weights.length == b.weights.length && a.weights.isNotEmpty) {
+      _morphLayoutOf(a);
+      for (var i = 0; i < weights.length; i++) {
+        weights[i] = a.weights[i] * u + b.weights[i] * t;
+      }
     }
   }
 }

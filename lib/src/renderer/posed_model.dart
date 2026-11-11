@@ -2,8 +2,11 @@ import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
 
+import '../gpu/gpu_device.dart';
+
 import '../assets/pose.dart';
 import 'gpu_model.dart';
+import 'morph_deformer.dart';
 import 'render_3d_scene.dart';
 import 'skinning.dart';
 
@@ -46,7 +49,10 @@ final class PosedModel {
 
   final Matrix4 _node = Matrix4.identity();
 
-  /// Brings [nodeMatrices], [palettes] and [skinBounds] up to [pose].
+  final Map<MeshInstance, MorphedPrimitive?> _morphs = {};
+
+  /// Brings [nodeMatrices], [palettes] and [skinBounds] up to [pose], and
+  /// each of [instances] with morph targets to its weights in it.
   void update() {
     final skeleton = model.skeleton;
     skeleton.evaluate(pose, nodeMatrices);
@@ -54,6 +60,40 @@ final class PosedModel {
       skeleton.palette(s, nodeMatrices, palettes[s].rows);
       skeleton.boundsInto(s, nodeMatrices, skinBounds[s]);
     }
+    if (pose.weights.isNotEmpty) _morph();
+  }
+
+  /// Each instance with morph targets drawing its weights' shape: its own
+  /// primitive at all 0, else a morphed copy made again only when they
+  /// change.
+  void _morph() {
+    final device = model.device;
+    if (device == null) return;
+    final offsets = pose.morphOffsets;
+    for (final instance in instances) {
+      final node = instance.node;
+      if (node < 0 || node >= offsets.length || offsets[node] < 0) continue;
+      final morph = _morphs.putIfAbsent(
+        instance,
+        () => _morphFor(device, instance),
+      );
+      if (morph == null) continue;
+      instance.primitive = morph.update(
+        pose.weights,
+        offsets[node],
+        pose.morphCounts[node],
+      );
+    }
+  }
+
+  MorphedPrimitive? _morphFor(GpuDevice device, MeshInstance instance) {
+    final mesh = model.data.nodes[instance.node].mesh;
+    if (mesh == null || mesh >= model.meshes.length) return null;
+    final gpu = model.meshes[mesh];
+    final i = gpu.indexWhere((p) => identical(p, instance.primitive));
+    final data = model.data.meshes[mesh].primitives;
+    if (i < 0 || i >= data.length || data[i].targets.isEmpty) return null;
+    return MorphedPrimitive(device, data[i], gpu[i]);
   }
 
   /// Moves [instances] for the model root at [worldFromModelRoot] (engine
@@ -84,12 +124,7 @@ final class PosedModel {
     }
   }
 
-  /// The index of the node called [name], or -1.
-  int nodeNamed(String name) {
-    final nodes = model.data.nodes;
-    for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i].name == name) return i;
-    }
-    return -1;
-  }
+  /// The index of the node called [name] (the first, when several are), or
+  /// -1.
+  int nodeNamed(String name) => model.skeleton.topology.indexOf(name);
 }

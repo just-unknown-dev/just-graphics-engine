@@ -8,7 +8,11 @@ import 'pose.dart';
 /// any time into a [Pose].
 final class AnimationClip {
   /// A clip playing [data].
-  AnimationClip(this.data) : _lastKey = List.filled(data.samplers.length, 0);
+  AnimationClip(this.data)
+    : _lastKey = List.filled(data.samplers.length, 0),
+      _value = Float64List(
+        data.samplers.fold(4, (w, s) => s.width > w ? s.width : w),
+      );
 
   /// What it plays.
   final AnimationData data;
@@ -25,13 +29,17 @@ final class AnimationClip {
 
   /// Writes every channel's value at [time] (seconds, clamped to the keys)
   /// into [pose]. Nodes the clip doesn't move are left as they are, and so
-  /// is a channel whose sampler has no keys.
+  /// is a channel whose sampler has no keys. Morph target weights go to
+  /// [Pose.weights] where the pose has the node's (see [Pose.setRest]).
   void sample(double time, Pose pose) {
     final value = _value;
     for (final channel in data.channels) {
       if (channel.node >= pose.nodeCount) continue;
       final sampler = data.samplers[channel.sampler];
-      if (!_sampleInto(channel.sampler, sampler, time, value)) continue;
+      final rotation = channel.path == AnimationPath.rotation;
+      if (!_sampleInto(channel.sampler, sampler, time, value, rotation)) {
+        continue;
+      }
       final n = channel.node;
       switch (channel.path) {
         case AnimationPath.translation:
@@ -48,13 +56,20 @@ final class AnimationClip {
           pose.scales[n * 3 + 1] = value[1];
           pose.scales[n * 3 + 2] = value[2];
         case AnimationPath.weights:
-          break;
+          final offsets = pose.morphOffsets;
+          if (n >= offsets.length || offsets[n] < 0) continue;
+          final at = offsets[n];
+          final count = math.min(pose.morphCounts[n], sampler.width);
+          for (var c = 0; c < count; c++) {
+            pose.weights[at + c] = value[c];
+          }
       }
     }
   }
 
-  // One channel's value, reused for every channel.
-  final Float64List _value = Float64List(4);
+  // One channel's value, reused for every channel: as wide as the widest
+  // sampler (a face's many weights).
+  final Float64List _value;
 
   /// The value of [sampler] (index [index]) at [time] into [out]; false,
   /// writing nothing, when it has no keys.
@@ -63,6 +78,7 @@ final class AnimationClip {
     AnimationSamplerData sampler,
     double time,
     Float64List out,
+    bool rotation,
   ) {
     final input = sampler.input;
     final w = sampler.width;
@@ -73,12 +89,12 @@ final class AnimationClip {
     if (keys == 0) return false;
     if (keys == 1 || time <= input[0]) {
       _copy(sampler.output, valueAt(0), w, out);
-      _normalizeRotation(w, out);
+      if (rotation) _normalizeRotation(w, out);
       return true;
     }
     if (time >= input[keys - 1]) {
       _copy(sampler.output, valueAt(keys - 1), w, out);
-      _normalizeRotation(w, out);
+      if (rotation) _normalizeRotation(w, out);
       return true;
     }
     final k = _findKey(index, input, time);
@@ -91,7 +107,7 @@ final class AnimationClip {
         _copy(output, valueAt(k), w, out);
       case AnimationInterpolation.linear:
         final a = valueAt(k), b = valueAt(k + 1);
-        if (w == 4) {
+        if (rotation && w == 4) {
           _slerp(output, a, b, u, out);
         } else {
           for (var c = 0; c < w; c++) {
@@ -116,7 +132,7 @@ final class AnimationClip {
               h11 * span * output[inTangent1 + c];
         }
     }
-    _normalizeRotation(w, out);
+    if (rotation) _normalizeRotation(w, out);
     return true;
   }
 

@@ -15,12 +15,14 @@ import 'model_data.dart';
 ///
 /// Format 2 stores textures with straight alpha (format 1 stored them
 /// premultiplied, darkening every texel that wasn't opaque) and a
-/// material's UV mode and layers. Only the current format is read: a model
+/// material's UV mode and layers; format 3 adds morph targets (each
+/// primitive's offsets, each mesh's weights and target names). Only the
+/// current format is read: a model
 /// cooked by another version is loaded from its file instead, and cooked
 /// again.
 abstract final class CookedModel {
   /// The format version written, and the only one read.
-  static const int version = 2;
+  static const int version = 3;
 
   static const List<int> _magic = [0x4A, 0x4D, 0x44, 0x4C]; // JMDL
 
@@ -91,8 +93,18 @@ abstract final class CookedModel {
                   'm': p.material,
                   'b': box(p.bounds),
                   'tan': p.hasTangents,
+                  if (p.targets.isNotEmpty)
+                    'mt': [
+                      for (final t in p.targets)
+                        {
+                          if (t.positions != null) 'p': blob(t.positions!),
+                          if (t.normals != null) 'n': blob(t.normals!),
+                        },
+                    ],
                 },
             ],
+            if (mesh.weights.isNotEmpty) 'w': mesh.weights,
+            if (mesh.targetNames.isNotEmpty) 'tn': mesh.targetNames,
           },
       ],
       'materials': [
@@ -353,17 +365,36 @@ abstract final class CookedModel {
       ],
       meshes: [
         for (final mesh in maps(header['meshes']))
-          MeshData(mesh['name'] as String?, [
-            for (final p in maps(mesh['primitives']))
-              PrimitiveData(
-                vertices: floats(p['v'] as int),
-                indices: uints(p['i'] as int),
-                skin: p['s'] == null ? null : floats(p['s'] as int),
-                material: p['m'] as int?,
-                bounds: box(p['b']),
-                hasTangents: p['tan'] as bool? ?? false,
-              ),
-          ]),
+          MeshData(
+            mesh['name'] as String?,
+            [
+              for (final p in maps(mesh['primitives']))
+                PrimitiveData(
+                  vertices: floats(p['v'] as int),
+                  indices: uints(p['i'] as int),
+                  skin: p['s'] == null ? null : floats(p['s'] as int),
+                  material: p['m'] as int?,
+                  bounds: box(p['b']),
+                  hasTangents: p['tan'] as bool? ?? false,
+                  targets: [
+                    for (final t in maps(p['mt']))
+                      MorphTargetData(
+                        positions: t['p'] == null
+                            ? null
+                            : floats(t['p'] as int),
+                        normals: t['n'] == null ? null : floats(t['n'] as int),
+                      ),
+                  ],
+                ),
+            ],
+            weights: [
+              for (final w in (mesh['w'] as List? ?? const []))
+                (w as num).toDouble(),
+            ],
+            targetNames: [
+              for (final n in (mesh['tn'] as List? ?? const [])) n as String,
+            ],
+          ),
       ],
       materials: [
         for (final m in maps(header['materials']))

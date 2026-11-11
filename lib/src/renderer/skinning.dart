@@ -5,6 +5,7 @@ import 'package:just_dart/just_dart.dart';
 
 import '../assets/model_data.dart';
 import '../assets/pose.dart';
+import '../assets/skeleton_topology.dart';
 
 /// Floats per joint in a palette: the top three rows of its 4x4 matrix.
 const int kPaletteFloats = 12;
@@ -24,33 +25,14 @@ enum SkinningMode {
   uniforms,
 }
 
-/// A model's node tree flattened parents first, for turning a [Pose] into
-/// node matrices and those into the joint palettes of its skins.
+/// A model's node tree flattened parents first ([topology]), for turning a
+/// [Pose] into node matrices and those into the joint palettes of its
+/// skins.
 final class Skeleton {
   /// The skeleton of [model].
   Skeleton(this.model)
     : nodeCount = model.nodes.length,
-      _parents = Int32List(model.nodes.length)
-        ..fillRange(0, model.nodes.length, -1) {
-    final seen = List<bool>.filled(nodeCount, false);
-    void walk(int node, int parent) {
-      if (node >= nodeCount || seen[node]) return;
-      seen[node] = true;
-      _parents[node] = parent;
-      _order.add(node);
-      for (final child in model.nodes[node].children) {
-        walk(child, node);
-      }
-    }
-
-    for (final root in model.roots) {
-      walk(root, -1);
-    }
-    // Nodes outside the shown scene still get matrices (a joint may be
-    // left out of it by a careless exporter).
-    for (var n = 0; n < nodeCount; n++) {
-      if (!seen[n]) walk(n, -1);
-    }
+      topology = SkeletonTopology.of(model) {
     for (var s = 0; s < model.skins.length; s++) {
       _reach.add(_reachOf(model.skins[s]));
     }
@@ -62,26 +44,20 @@ final class Skeleton {
   /// How many nodes.
   final int nodeCount;
 
-  final Int32List _parents;
-  final List<int> _order = [];
+  /// Its node tree as arrays: parents, a parents-first order, names.
+  final SkeletonTopology topology;
+
   final List<Float32List> _reach = [];
 
   /// Model-space matrices of every node in [pose], column-major, 16 floats
   /// each, into [out] (`nodeCount * 16` long). A node the file gave as a
-  /// matrix uses that matrix.
-  void evaluate(Pose pose, Float32List out) {
-    for (final n in _order) {
-      final o = n * 16;
-      final node = model.nodes[n];
-      if (node.translation == null) {
-        out.setAll(o, node.local.storage);
-      } else {
-        _compose(pose, n, out, o);
-      }
-      final parent = _parents[n];
-      if (parent >= 0) _multiplyInPlace(out, parent * 16, o);
-    }
-  }
+  /// matrix uses that matrix. See [SkeletonTopology.evaluate].
+  void evaluate(Pose pose, Float32List out) => topology.evaluate(pose, out);
+
+  /// [evaluate] for [node] and every node below it only. See
+  /// [SkeletonTopology.evaluateSubtree].
+  void evaluateSubtree(Pose pose, Float32List out, int node) =>
+      topology.evaluateSubtree(pose, out, node);
 
   /// The palette of skin [skin] for [nodeMatrices] (from [evaluate]): per
   /// joint, the top three rows of `jointMatrix · inverseBind`
@@ -171,56 +147,6 @@ final class Skeleton {
       }
     }
     return reach;
-  }
-
-  /// Writes node [n]'s translation · rotation · scale from [pose] into
-  /// [out] at [o].
-  static void _compose(Pose pose, int n, Float32List out, int o) {
-    final t = pose.translations, r = pose.rotations, s = pose.scales;
-    final x = r[n * 4], y = r[n * 4 + 1], z = r[n * 4 + 2], w = r[n * 4 + 3];
-    final sx = s[n * 3], sy = s[n * 3 + 1], sz = s[n * 3 + 2];
-    final xx = x * x, yy = y * y, zz = z * z;
-    final xy = x * y, xz = x * z, yz = y * z;
-    final wx = w * x, wy = w * y, wz = w * z;
-    out[o] = (1 - 2 * (yy + zz)) * sx;
-    out[o + 1] = 2 * (xy + wz) * sx;
-    out[o + 2] = 2 * (xz - wy) * sx;
-    out[o + 3] = 0;
-    out[o + 4] = 2 * (xy - wz) * sy;
-    out[o + 5] = (1 - 2 * (xx + zz)) * sy;
-    out[o + 6] = 2 * (yz + wx) * sy;
-    out[o + 7] = 0;
-    out[o + 8] = 2 * (xz + wy) * sz;
-    out[o + 9] = 2 * (yz - wx) * sz;
-    out[o + 10] = (1 - 2 * (xx + yy)) * sz;
-    out[o + 11] = 0;
-    out[o + 12] = t[n * 3];
-    out[o + 13] = t[n * 3 + 1];
-    out[o + 14] = t[n * 3 + 2];
-    out[o + 15] = 1;
-  }
-
-  final Float64List _tmp = Float64List(16);
-
-  /// `m[child] = m[parent] · m[child]` (both affine, column-major).
-  void _multiplyInPlace(Float32List m, int a, int b) {
-    final t = _tmp;
-    for (var c = 0; c < 4; c++) {
-      final b0 = m[b + c * 4],
-          b1 = m[b + c * 4 + 1],
-          b2 = m[b + c * 4 + 2],
-          b3 = m[b + c * 4 + 3];
-      for (var r = 0; r < 4; r++) {
-        t[c * 4 + r] =
-            m[a + r] * b0 +
-            m[a + 4 + r] * b1 +
-            m[a + 8 + r] * b2 +
-            m[a + 12 + r] * b3;
-      }
-    }
-    for (var i = 0; i < 16; i++) {
-      m[b + i] = t[i];
-    }
   }
 }
 

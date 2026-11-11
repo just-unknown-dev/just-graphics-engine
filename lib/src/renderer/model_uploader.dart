@@ -130,7 +130,13 @@ final class ModelUploader {
       (defaults.white, GpuSampler.linearRepeat),
       (defaults.whiteSrgb, GpuSampler.linearRepeat),
     ]);
-    return GpuModel._(data.withoutImages(), meshes, materials, fallback);
+    return GpuModel._(
+      data.withoutImages(),
+      meshes,
+      materials,
+      fallback,
+      device,
+    );
   }
 
   /// Uploads one primitive's buffers: a mesh made in code (a shape).

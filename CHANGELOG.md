@@ -1,3 +1,28 @@
+## 0.2.0
+
+Skeletons for just_game_engine's rigs, retargeting, bone masks and IK: a model's node tree as arrays, clips a model can take from elsewhere, and poses worked out from a node down. And morph targets — face shapes — loaded, played and drawn.
+
+### Added
+
+* `SkeletonTopology.of(model)`: a model's node tree as flat arrays — each node's parent, a parents-first order in which every subtree is one run (`orderIndex`, `subtreeSizes`, `subtreeOf`), depths, children, names (`indexOf`, `nameOf`), `pathBetween`, `isAncestor`, which nodes are joints and the top one (`rootJoint`), and the rest pose in model space (`restModelSpace`). Built once per model. `evaluate(pose, out)` and `evaluateSubtree(pose, out, node)` work out model-space matrices — of the whole tree, or of what is below one changed node.
+* `ModelClipSet`: `GpuModel.clips` is one now. It reads a model's own clips by name as before, and holds clips added for it under keys of their own (`add`); a key it has no clip for is handed to its `resolver` once (`isPending`), and `invalidate` forgets added ones.
+* `Skeleton.topology` and `Skeleton.evaluateSubtree`.
+* `writeAnimationGlb(model, animations)`: a model's node tree and clips as a `.glb` with no meshes — a file of clips other models take from.
+* **Morph targets** (face shapes, blend shapes):
+  * The glTF loader reads each primitive's `targets` (POSITION and NORMAL offsets, sparse accessors included) into `PrimitiveData.targets` (`MorphTargetData`), and each mesh's `weights` and `extras.targetNames` (`MeshData.weights`, `targetNames`, `targetCount`, `targetName`). A mesh without normals (flat-shaded) keeps its targets' moves.
+  * Animation channels on `weights` play: `Pose.weights` holds every mesh node's weights in a run (`ModelData.morphs`, a `MorphLayout`: `offsets`, `counts`, `defaults`, `names`); `Pose.setRest`, `setFrom` and `blend` carry them.
+  * `PosedModel.update` draws each instance with targets in its weights' shape: `morphVertices` moves only the vertices a target moves, on the CPU, and a `MorphedPrimitive` writes them round three host buffers only when the weights change (all 0 draws the primitive itself); skinning stays on the GPU. `GpuModel.device`; `GpuPrimitive.withVertices`.
+  * Cooked models are format 3 (`CookedModel.version`, `cookerVersion` 3): they keep targets, weights and names. Models cooked before are cooked again.
+* `morphFaceGlb()` in `testing`: a face with four morph targets and a clip of their weights.
+
+### Changed
+
+* `PosedModel.nodeNamed` looks the name up in a map instead of walking every node.
+
+### Fixed
+
+* `AnimationClip` treated any sampler four values wide as a rotation — slerped and made unit — and held at most four values: a weights sampler of four (or more) targets came out wrong.
+
 ## 0.1.0
 
 The first release that isn't a dev release: from here its API follows semantic versioning (in 0.x, a breaking change moves the minor version). It is made for Flutter 3.47 — Flutter GPU is a preview, so each release targets one Flutter minor series (see the README's "Flutter versions"). Verified on Windows, Android (Vulkan) and the web; Linux, iOS and macOS are untested.

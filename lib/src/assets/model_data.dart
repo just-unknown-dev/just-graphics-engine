@@ -58,6 +58,9 @@ final class ModelData {
   /// Where it came from.
   final String name;
 
+  /// Where each mesh node's morph target weights sit in a pose.
+  late final MorphLayout morphs = MorphLayout._of(this);
+
   /// Meshes, by glTF mesh index.
   final List<MeshData> meshes;
 
@@ -133,14 +136,108 @@ final class ModelData {
 
 /// One glTF mesh.
 final class MeshData {
-  /// A mesh of [primitives].
-  const MeshData(this.name, this.primitives);
+  /// A mesh of [primitives], its morph targets at [weights] at rest and
+  /// called [targetNames].
+  const MeshData(
+    this.name,
+    this.primitives, {
+    this.weights = const [],
+    this.targetNames = const [],
+  });
 
   /// Its name in the file.
   final String? name;
 
   /// Its parts, each with one material.
   final List<PrimitiveData> primitives;
+
+  /// Its morph targets' weights at rest (glTF `mesh.weights`), one per
+  /// target; empty for all 0.
+  final List<double> weights;
+
+  /// Its morph targets' names (glTF `extras.targetNames`), one per target;
+  /// empty when the file gives none.
+  final List<String> targetNames;
+
+  /// How many morph targets it has.
+  int get targetCount {
+    var n = weights.length;
+    for (final p in primitives) {
+      if (p.targets.length > n) n = p.targets.length;
+    }
+    return n;
+  }
+
+  /// Target [index]'s name: the file's, else `target <index>`.
+  String targetName(int index) =>
+      index < targetNames.length && targetNames[index].isNotEmpty
+      ? targetNames[index]
+      : 'target $index';
+}
+
+/// One morph target of a primitive — a face shape: how far each vertex
+/// moves, and its normal turns, at full weight.
+final class MorphTargetData {
+  /// A target moving positions by [positions] and normals by [normals].
+  const MorphTargetData({this.positions, this.normals});
+
+  /// Three floats per vertex: each position's offset; null for none.
+  final Float32List? positions;
+
+  /// Three floats per vertex: each normal's offset; null for none.
+  final Float32List? normals;
+}
+
+/// Where each mesh node's morph target weights sit in a pose's weights
+/// ([ModelData.morphs]): a run per node whose mesh has targets, in node
+/// order.
+final class MorphLayout {
+  MorphLayout._(this.offsets, this.counts, this.defaults, this.names);
+
+  factory MorphLayout._of(ModelData model) {
+    final offsets = Int32List(model.nodes.length)..fillRange(
+      0,
+      model.nodes.length,
+      -1,
+    );
+    final counts = Int32List(model.nodes.length);
+    final defaults = <double>[];
+    final names = <String>[];
+    for (var n = 0; n < model.nodes.length; n++) {
+      final m = model.nodes[n].mesh;
+      if (m == null || m >= model.meshes.length) continue;
+      final mesh = model.meshes[m];
+      final count = mesh.targetCount;
+      if (count == 0) continue;
+      offsets[n] = defaults.length;
+      counts[n] = count;
+      for (var t = 0; t < count; t++) {
+        defaults.add(t < mesh.weights.length ? mesh.weights[t] : 0);
+        names.add(mesh.targetName(t));
+      }
+    }
+    return MorphLayout._(
+      offsets,
+      counts,
+      Float32List.fromList(defaults),
+      List.unmodifiable(names),
+    );
+  }
+
+  /// Per node: where its weights start, or -1 for none.
+  final Int32List offsets;
+
+  /// Per node: how many weights it has.
+  final Int32List counts;
+
+  /// Every weight at rest.
+  final Float32List defaults;
+
+  /// Every weight's target name.
+  final List<String> names;
+
+  /// How many weights in all.
+  int get length => defaults.length;
 }
 
 /// Triangles with one material.
@@ -153,6 +250,7 @@ final class PrimitiveData {
     required this.bounds,
     required this.hasTangents,
     this.skin,
+    this.targets = const [],
   });
 
   /// [kVertexFloats] floats per vertex.
@@ -173,6 +271,9 @@ final class PrimitiveData {
   /// [kSkinFloats] floats per vertex (joints, weights) when the primitive is
   /// skinned, else null.
   final Float32List? skin;
+
+  /// Its morph targets, in the mesh's order; empty for none.
+  final List<MorphTargetData> targets;
 
   /// How many vertices there are.
   int get vertexCount => vertices.length ~/ kVertexFloats;

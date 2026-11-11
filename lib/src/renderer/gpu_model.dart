@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
 
-import '../assets/animation_clip.dart';
+import '../assets/model_clip_set.dart';
 import '../assets/model_data.dart';
 import '../assets/texture_decode.dart';
 import '../gpu/gpu_device.dart';
@@ -15,7 +15,17 @@ part 'model_uploader.dart';
 /// textures, and the [data] it came from (without its images' pixels, which
 /// live on the GPU now).
 final class GpuModel {
-  GpuModel._(this.data, this.meshes, this.materials, this.fallbackMaterial);
+  GpuModel._(
+    this.data,
+    this.meshes,
+    this.materials,
+    this.fallbackMaterial, [
+    this.device,
+  ]);
+
+  /// Where its buffers live: where a posed copy's morphed vertices are
+  /// made. Null for a model put together without one.
+  final GpuDevice? device;
 
   /// The CPU model: meshes, nodes, skins, animations and materials. Its
   /// images are empty ([ModelData.withoutImages]).
@@ -47,13 +57,13 @@ final class GpuModel {
     return GpuModel._(data, meshes, [
       for (var i = 0; i < values.length; i++)
         GpuMaterial._(values[i], materials[i].textures),
-    ], fallbackMaterial);
+    ], fallbackMaterial, device);
   }
 
-  /// Its animations, by name (a later one with the same name wins).
-  late final Map<String, AnimationClip> clips = {
-    for (final a in data.animations) a.name: AnimationClip(a),
-  };
+  /// Its animations, by name (a later one with the same name wins), and
+  /// clips added for it from elsewhere — another model file's, bound to
+  /// its skeleton — under keys of their own.
+  late final ModelClipSet clips = ModelClipSet(data.animations);
 
   /// The material of [primitive].
   GpuMaterial materialOf(GpuPrimitive primitive) =>
@@ -97,6 +107,21 @@ final class GpuPrimitive {
   /// Joints and weights ([kSkinFloats] floats per vertex) of a skinned
   /// primitive, else null.
   final GpuBuffer? skin;
+
+  /// This primitive drawing [vertices] — a morphed copy's — within
+  /// [bounds], sharing its indices, skin and edges.
+  GpuPrimitive withVertices(GpuBuffer vertices, Aabb3 bounds) =>
+      GpuPrimitive._(
+        vertices,
+        indices,
+        indexCount,
+        indexType,
+        material,
+        bounds,
+        skin,
+        edges: edges,
+        edgeIndexCount: edgeIndexCount,
+      );
 
   /// Its triangles' edges, each once, as pairs of 32-bit indices: what a
   /// wireframe or a selection's highlight draws. Kept only when the

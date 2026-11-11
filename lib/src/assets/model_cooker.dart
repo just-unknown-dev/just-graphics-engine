@@ -35,8 +35,8 @@ final class CookedResult {
 /// model cooked before has another [cookStamp] and is cooked again.
 ///
 /// 2: textures keep straight alpha; materials keep their UV mode and
-/// layers.
-const int cookerVersion = 2;
+/// layers. 3: morph targets.
+const int cookerVersion = 3;
 
 /// A short fingerprint of what a cooked model is made from: the model file
 /// [source], every file it refers to ([files]: a `.gltf`'s buffers and

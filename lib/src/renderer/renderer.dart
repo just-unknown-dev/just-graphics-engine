@@ -11,6 +11,7 @@ export 'gpu_environment_map.dart';
 export 'gpu_model.dart';
 export 'instance_batch.dart';
 export 'lighting_3d.dart';
+export 'morph_deformer.dart';
 export 'null_shaders.dart';
 export 'overlay_draw.dart';
 export 'posed_model.dart';

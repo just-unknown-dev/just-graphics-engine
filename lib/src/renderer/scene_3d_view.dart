@@ -13,6 +13,12 @@ import 'renderer_3d.dart';
 /// Called before [Scene3DView] draws a frame: move the camera, animate the
 /// scene. [elapsed] is the time since the view started ticking; [size] is
 /// its size in logical pixels.
+///
+/// It runs while the view paints, so change only what the frame draws: the
+/// scene, the camera, plain fields. Don't change anything a widget listens
+/// to, such as a `ValueNotifier` that repaints an overlay. Flutter forbids
+/// asking for a repaint during paint, and an error thrown every frame
+/// stalls the app. Give such an overlay a `Ticker` of its own instead.
 typedef Scene3DFrameCallback = void Function(Duration elapsed, Size size);
 
 /// Draws [scene] seen from [camera] with [renderer], every frame.

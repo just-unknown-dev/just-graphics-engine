@@ -5,4 +5,5 @@ library;
 export 'glb_writer.dart';
 export 'gpu_test_harness.dart';
 export 'mannequin.dart';
+export 'morph_fixtures.dart';
 export 'skinned_fixtures.dart';

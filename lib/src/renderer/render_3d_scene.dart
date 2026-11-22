@@ -16,6 +16,19 @@ import 'skinning.dart';
 /// placed after).
 final Matrix4 gltfToEngine = Matrix4.diagonal3Values(1, -1, -1);
 
+/// Which of a frame's passes draws a [MeshInstance].
+enum MeshLayer {
+  /// The world, seen through the view's lens.
+  world,
+
+  /// First-person hands and what they hold: drawn after the world and over
+  /// it, through the view's own viewmodel lens
+  /// ([Render3DView.viewmodelProjection]), so they never sink into a wall
+  /// and keep their shape whatever the world's field of view. Lit and
+  /// shadowed by the world where they are; they cast no shadows themselves.
+  viewmodel,
+}
+
 /// One primitive drawn somewhere in the world.
 final class MeshInstance {
   /// [primitive] with [material], placed by [world].
@@ -45,6 +58,13 @@ final class MeshInstance {
 
   /// Casts shadows.
   bool castShadows = true;
+
+  /// Which pass draws it.
+  MeshLayer layer = MeshLayer.world;
+
+  /// Drawn into shadow maps alone (when it [castShadows]), never seen
+  /// itself: a first-person body known only by its shadow.
+  bool shadowOnly = false;
 
   /// The node of its model that placed it, or -1.
   int node = -1;

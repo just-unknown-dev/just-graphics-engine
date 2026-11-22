@@ -23,6 +23,8 @@ extension _DrawLists on Renderer3D {
   void _collect(Render3DScene scene, Render3DView view) {
     _opaque.clear();
     _transparent.clear();
+    _viewmodelOpaque.clear();
+    _viewmodelTransparent.clear();
     _materialIds.clear();
     _primitiveIds.clear();
     // Opaque draws go front to back in depth buckets over the first
@@ -31,9 +33,11 @@ extension _DrawLists on Renderer3D {
     const far = 1000.0;
     final eye = view.cameraPosition;
     for (final instance in scene.instances) {
-      if (!instance.visible) continue;
+      if (!instance.visible || instance.shadowOnly) continue;
       final bounds = instance.bounds;
-      if (!_frustum.intersectsAabb(bounds)) {
+      final viewmodel = instance.layer == MeshLayer.viewmodel;
+      // Hands are held in view: their own lens decides what of them shows.
+      if (!viewmodel && !_frustum.intersectsAabb(bounds)) {
         stats.culled++;
         continue;
       }
@@ -44,7 +48,7 @@ extension _DrawLists on Renderer3D {
       final distance2 = _centre.distanceToSquared(eye);
       final data = instance.material.data;
       if (data.alphaMode == AlphaMode.blend) {
-        _transparent.add((
+        (viewmodel ? _viewmodelTransparent : _transparent).add((
           SortKey.transparent(
             phase: 3,
             depth: 0,
@@ -56,7 +60,7 @@ extension _DrawLists on Renderer3D {
           instance,
         ));
       } else {
-        _opaque.add((
+        (viewmodel ? _viewmodelOpaque : _opaque).add((
           SortKey.opaque(
             phase: data.alphaMode == AlphaMode.mask ? 2 : 1,
             pipeline: pipeline,
@@ -70,12 +74,16 @@ extension _DrawLists on Renderer3D {
       }
     }
     _opaque.sort((a, b) => a.$1.compareTo(b.$1));
+    _viewmodelOpaque.sort((a, b) => a.$1.compareTo(b.$1));
     // Back to front by the exact distance (a bucket would put two panes a
     // metre apart in one); equal distances by pipeline, material and mesh.
-    _transparent.sort((a, b) {
+    int backToFront(_Draw a, _Draw b) {
       final d = b.$2.compareTo(a.$2);
       return d != 0 ? d : a.$1.compareTo(b.$1);
-    });
+    }
+
+    _transparent.sort(backToFront);
+    _viewmodelTransparent.sort(backToFront);
     _collectBatches(scene, view);
   }
 

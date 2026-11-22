@@ -27,6 +27,12 @@ extension _JointPalettes on Renderer3D {
     for (final (_, _, instance) in _transparent) {
       take(instance.skin, instance.primitive);
     }
+    for (final (_, _, instance) in _viewmodelOpaque) {
+      take(instance.skin, instance.primitive);
+    }
+    for (final (_, _, instance) in _viewmodelTransparent) {
+      take(instance.skin, instance.primitive);
+    }
     for (final casters in _casters) {
       for (final (_, _, instance) in casters) {
         take(instance.skin, instance.primitive);

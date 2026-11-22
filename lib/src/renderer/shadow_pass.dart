@@ -54,7 +54,13 @@ extension _ShadowPass on Renderer3D {
     List<_Draw> casters,
   ) {
     for (final instance in scene.instances) {
-      if (!instance.visible || !instance.castShadows) continue;
+      // Hands drawn through their own lens would cast from where the
+      // world's lens never puts them.
+      if (!instance.visible ||
+          !instance.castShadows ||
+          instance.layer == MeshLayer.viewmodel) {
+        continue;
+      }
       final alpha = instance.material.data.alphaMode;
       if (alpha == AlphaMode.blend) continue;
       if (!fit.frustum.intersectsAabb(instance.bounds)) continue;

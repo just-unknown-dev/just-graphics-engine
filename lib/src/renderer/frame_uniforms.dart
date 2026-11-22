@@ -68,6 +68,7 @@ extension _FrameUniforms on Renderer3D {
     Render3DView view, {
     required bool toDisplay,
     required bool shadowed,
+    Matrix4? viewProjection,
   }) {
     final block = _pipelines[Renderer3DPipelines.lit].uniformBlock('Frame')!;
     final w = _writers.of(block);
@@ -75,7 +76,7 @@ extension _FrameUniforms on Renderer3D {
     final sun = scene.sun;
     final env = scene.environment;
     w
-      ..matrix4(at('view_projection'), _gpuViewProjection)
+      ..matrix4(at('view_projection'), viewProjection ?? _gpuViewProjection)
       ..vector3(at('camera_position'), view.cameraPosition, 1)
       ..vec4(
         at('sun_direction'),

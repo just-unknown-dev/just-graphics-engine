@@ -356,6 +356,73 @@ void main() {
     ], reason: 'the far quad, then the near triangle over it');
   });
 
+  group('first-person layers', () {
+    MeshInstance quad(Renderer3D renderer, {double z = 0}) => MeshInstance(
+      _face(renderer, [(-1, -1, z), (1, -1, z), (1, 1, z), (-1, 1, z)]),
+      renderer.uploader.material(const Material3DData()),
+      Matrix4.identity(),
+    );
+
+    test('viewmodel hands are drawn after the world, never culled by its '
+        'lens, and cast no shadow', () async {
+      renderer.shadows.cascades = 1;
+      final wall = quad(renderer);
+      // A triangle far behind the camera: out of the world's view, but the
+      // hands' own lens decides what of them shows.
+      final hand = MeshInstance(
+        _face(renderer, const [(-1, -1, -60), (1, -1, -60), (0, 1, -60)]),
+        renderer.uploader.material(const Material3DData()),
+        Matrix4.identity(),
+      )..layer = MeshLayer.viewmodel;
+      view.viewmodelProjection = Matrix4.identity()
+        ..setPerspectiveYDown(math.pi / 3.5, 16 / 9, 0.01, 10);
+      final scene = Render3DScene()..instances.addAll([hand, wall]);
+      device.log.clear();
+      await renderer.render(scene, view, device.createSurface(640, 360));
+      expect(renderer.stats.culled, 0);
+      expect(renderer.stats.shadowCasters, 1, reason: 'the wall alone');
+      // The scene's pass: the last with depth (bloom and tonemap have none).
+      final mainPass = device.log.lastIndexWhere(
+        (l) => l.startsWith('pass ') && l.endsWith('+depth'),
+      );
+      expect(
+        device.log
+            .sublist(mainPass)
+            .where((l) => l.startsWith('drawIndexed'))
+            .toList(),
+        ['drawIndexed 6 x1', 'drawIndexed 3 x1'],
+        reason: 'the wall, then the hand over it',
+      );
+    });
+
+    test('a shadow-only body casts but is never seen', () async {
+      renderer.shadows.cascades = 1;
+      final body = quad(renderer)..shadowOnly = true;
+      final scene = Render3DScene()..instances.add(body);
+      device.log.clear();
+      await renderer.render(scene, view, device.createSurface(640, 360));
+      expect(renderer.stats.shadowCasters, 1);
+      expect(renderer.stats.shadowDrawCalls, 1);
+      expect(renderer.stats.instances, 0, reason: 'nothing in the main pass');
+    });
+
+    test("the hands' depth is squeezed into the nearest sliver", () {
+      expect(Render3DView.viewmodelDepth, lessThan(0.01));
+      final hand = Matrix4.identity()
+        ..setPerspectiveYDown(math.pi / 3, 1, 0.01, 10);
+      final s = hand.storage;
+      const k = Render3DView.viewmodelDepth;
+      for (final i in const [2, 6, 10, 14]) {
+        s[i] *= k;
+      }
+      for (final z in const [0.02, 0.5, 9.0]) {
+        // Clip z and w of the point (0, 0, z) on the lens's axis.
+        final depth = (s[10] * z + s[14]) / (s[11] * z + s[15]);
+        expect(depth, inInclusiveRange(0, k));
+      }
+    });
+  });
+
   test('alpha-masked casters are cut out in the shadow map too', () async {
     final leaf = renderer.uploader.material(
       const Material3DData(alphaMode: AlphaMode.mask, alphaCutoff: 0.4),

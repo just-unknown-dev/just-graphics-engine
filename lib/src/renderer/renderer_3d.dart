@@ -250,6 +250,8 @@ final class Renderer3D {
   final Matrix4 _engineViewProjection = Matrix4.identity();
   final Matrix4 _gpuProjection = Matrix4.identity();
   final Matrix4 _gpuViewProjection = Matrix4.identity();
+  final Matrix4 _gpuViewmodelProjection = Matrix4.identity();
+  final Matrix4 _gpuViewmodelViewProjection = Matrix4.identity();
   final Matrix4 _gpuShadowProjection = Matrix4.identity();
   final Matrix4 _gpuShadowViewProjection = Matrix4.identity();
   final Matrix4 _inverse = Matrix4.identity();
@@ -263,6 +265,8 @@ final class Renderer3D {
   double _cascadeSplit = 0;
   final List<_Draw> _opaque = [];
   final List<_Draw> _transparent = [];
+  final List<_Draw> _viewmodelOpaque = [];
+  final List<_Draw> _viewmodelTransparent = [];
   final List<List<_Draw>> _casters = [[], []];
   final Map<GpuMaterial, int> _materialIds = {};
   final Map<GpuPrimitive, int> _primitiveIds = {};
@@ -321,6 +325,7 @@ final class Renderer3D {
     _frustum.setFromViewProjection(_engineViewProjection);
     ClipFixup.flipY(view.projection, _gpuProjection);
     _gpuViewProjection.setProduct(_gpuProjection, view.view);
+    _viewmodelViewProjection(view);
 
     _collect(scene, view);
     _fitShadows(scene, view);
@@ -475,12 +480,52 @@ final class Renderer3D {
     if (filled && _transparent.isNotEmpty) {
       _drawList(pass, _transparent, bindings, transparent: true);
     }
+    // First-person hands over it all, through their own lens, their depth
+    // in the nearest sliver of the range: the world never covers them.
+    if (filled &&
+        (_viewmodelOpaque.isNotEmpty || _viewmodelTransparent.isNotEmpty)) {
+      final viewmodel = _LitBindings(
+        device.frameData(
+          _frameBlock(
+            scene,
+            view,
+            toDisplay: !hdr,
+            shadowed: _cascades > 0,
+            viewProjection: _gpuViewmodelViewProjection,
+          ),
+        ),
+        bindings.lights,
+        bindings.shadowMap,
+        bindings.shadowMap2,
+        joints,
+        bindings.environment,
+      );
+      _drawList(pass, _viewmodelOpaque, viewmodel, transparent: false);
+      _drawList(pass, _viewmodelTransparent, viewmodel, transparent: true);
+    }
     // Lines last: a wireframe's every edge, then what is drawn over the
     // scene (a selection's highlight).
     if (!filled) _drawWireframe(pass, joints);
     if (scene.overlays.isNotEmpty) _drawOverlays(pass, scene.overlays, joints);
 
     if (hdr) _postProcess(commands, target, resolved, env, width, height);
+  }
+
+  /// The viewmodel layer's view-projection for [view]: its own lens (or
+  /// the world's), its depth squeezed into the nearest
+  /// [Render3DView.viewmodelDepth] of the range.
+  void _viewmodelViewProjection(Render3DView view) {
+    final out = _gpuViewmodelProjection;
+    ClipFixup.flipY(view.viewmodelProjection ?? view.projection, out);
+    // Column-major: row 2 (clip z) is elements 2, 6, 10 and 14. Scaling it
+    // scales z / w, the depth written.
+    final s = out.storage;
+    const k = Render3DView.viewmodelDepth;
+    s[2] *= k;
+    s[6] *= k;
+    s[10] *= k;
+    s[14] *= k;
+    _gpuViewmodelViewProjection.setProduct(out, view.view);
   }
 
   void _drawSky(

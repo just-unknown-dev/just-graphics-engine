@@ -9,6 +9,18 @@ final class Render3DView {
   /// Camera → clip.
   final Matrix4 projection = Matrix4.identity();
 
+  /// Camera → clip for [MeshLayer.viewmodel] instances — first-person hands
+  /// with their own field of view and near plane — or null to draw them
+  /// through [projection]. Either way the renderer keeps their depth in
+  /// the nearest [viewmodelDepth] of the depth range, so they are drawn
+  /// over the world.
+  Matrix4? viewmodelProjection;
+
+  /// The share of the depth range (0..1) [MeshLayer.viewmodel] instances
+  /// are drawn into, nearest first. World geometry closer than that is
+  /// only what sits right at [projection]'s near plane.
+  static const double viewmodelDepth = 0.001;
+
   /// Where the camera is.
   final Vector3 cameraPosition = Vector3.zero();
 

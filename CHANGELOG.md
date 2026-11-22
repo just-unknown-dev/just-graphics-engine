@@ -1,3 +1,10 @@
+## Unreleased
+
+### Added
+
+* `MeshInstance.layer` (`MeshLayer.world`, `MeshLayer.viewmodel`): viewmodel instances — first-person hands — are drawn after the world's opaque and transparent draws, through `Render3DView.viewmodelProjection` (or the view's own), their depth squeezed into the nearest `Render3DView.viewmodelDepth` of the range so the world never covers them. Never culled by the world's frustum; they cast no shadows but are shadowed.
+* `MeshInstance.shadowOnly`: drawn into the shadow maps alone.
+
 ## 0.2.0
 
 Skeletons for just_game_engine's rigs, retargeting, bone masks and IK: a model's node tree as arrays, clips a model can take from elsewhere, and poses worked out from a node down. And morph targets — face shapes — loaded, played and drawn.

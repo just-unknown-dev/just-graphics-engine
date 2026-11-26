@@ -76,7 +76,16 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
   'WireSkinnedVertex': {'Overlay': _overlay},
   'WireSkinnedUniformVertex': {'Overlay': _overlay, 'Skin': _skin},
   'ColorFragment': const {},
+  'ParticleVertex': {'Frame': _frame, 'Particles': _particles},
+  'ParticleFragment': {'Frame': _frame, 'Particles': _particles},
+  'RibbonVertex': {'Frame': _frame},
 };
+
+const _particles = NullUniformBlock('Particles', 48, {
+  'camera_right': 0,
+  'camera_y': 16,
+  'options': 32,
+});
 
 const _frame = NullUniformBlock('Frame', 576, {
   'view_projection': 0,

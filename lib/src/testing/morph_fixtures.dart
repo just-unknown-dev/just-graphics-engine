@@ -14,12 +14,16 @@ import 'glb_writer.dart';
 /// `smile` and `open` from 0 to 1 over 1 s (LINEAR), the blinks held at 0.
 Uint8List morphFaceGlb() {
   final w = GlbWriter();
-  final positions = w.addFloats([
-    0, 0, 0, //
-    1, 0, 0,
-    1, 1, 0,
-    0, 1, 0,
-  ], 'VEC3', withBounds: true);
+  final positions = w.addFloats(
+    [
+      0, 0, 0, //
+      1, 0, 0,
+      1, 1, 0,
+      0, 1, 0,
+    ],
+    'VEC3',
+    withBounds: true,
+  );
   final normals = w.addFloats([
     0, 0, 1, //
     0, 0, 1,

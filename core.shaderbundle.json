@@ -86,5 +86,17 @@
     "WireSkinnedUniformVertex": {
         "type": "vertex",
         "file": "shaders/core/wire_skinned_uniform.vert"
+    },
+    "ParticleVertex": {
+        "type": "vertex",
+        "file": "shaders/core/particle.vert"
+    },
+    "ParticleFragment": {
+        "type": "fragment",
+        "file": "shaders/core/particle.frag"
+    },
+    "RibbonVertex": {
+        "type": "vertex",
+        "file": "shaders/core/ribbon.vert"
     }
 }

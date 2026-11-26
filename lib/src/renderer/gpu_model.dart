@@ -54,10 +54,16 @@ final class GpuModel {
         'expected ${materials.length} materials',
       );
     }
-    return GpuModel._(data, meshes, [
-      for (var i = 0; i < values.length; i++)
-        GpuMaterial._(values[i], materials[i].textures),
-    ], fallbackMaterial, device);
+    return GpuModel._(
+      data,
+      meshes,
+      [
+        for (var i = 0; i < values.length; i++)
+          GpuMaterial._(values[i], materials[i].textures),
+      ],
+      fallbackMaterial,
+      device,
+    );
   }
 
   /// Its animations, by name (a later one with the same name wins), and
@@ -110,18 +116,17 @@ final class GpuPrimitive {
 
   /// This primitive drawing [vertices] — a morphed copy's — within
   /// [bounds], sharing its indices, skin and edges.
-  GpuPrimitive withVertices(GpuBuffer vertices, Aabb3 bounds) =>
-      GpuPrimitive._(
-        vertices,
-        indices,
-        indexCount,
-        indexType,
-        material,
-        bounds,
-        skin,
-        edges: edges,
-        edgeIndexCount: edgeIndexCount,
-      );
+  GpuPrimitive withVertices(GpuBuffer vertices, Aabb3 bounds) => GpuPrimitive._(
+    vertices,
+    indices,
+    indexCount,
+    indexType,
+    material,
+    bounds,
+    skin,
+    edges: edges,
+    edgeIndexCount: edgeIndexCount,
+  );
 
   /// Its triangles' edges, each once, as pairs of 32-bit indices: what a
   /// wireframe or a selection's highlight draws. Kept only when the

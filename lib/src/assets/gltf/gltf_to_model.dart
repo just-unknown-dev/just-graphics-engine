@@ -167,17 +167,12 @@ ModelData gltfToModel(
   final animations = <AnimationData>[];
   final animationList = list('animations');
   for (var i = 0; i < animationList.length; i++) {
-    final animation = _animation(
-      animationList[i],
-      i,
-      reader,
-      nodes.length,
-      (node) {
-        final m = nodes[node].mesh;
-        return m == null || m >= meshes.length ? 0 : meshes[m].targetCount;
-      },
-      warnings,
-    );
+    final animation = _animation(animationList[i], i, reader, nodes.length, (
+      node,
+    ) {
+      final m = nodes[node].mesh;
+      return m == null || m >= meshes.length ? 0 : meshes[m].targetCount;
+    }, warnings);
     if (animation != null) animations.add(animation);
   }
 
@@ -619,8 +614,10 @@ PrimitiveData? _primitive(
       if (index == null) return null;
       final values = reader.floats(index);
       if (reader.width(index) != 3 || values.length < count * 3) {
-        warnings.add('$meshName: a morph target\'s $key is not one VEC3 per '
-            'vertex; ignored.');
+        warnings.add(
+          '$meshName: a morph target\'s $key is not one VEC3 per '
+          'vertex; ignored.',
+        );
         return null;
       }
       return values;

@@ -195,11 +195,8 @@ final class MorphLayout {
   MorphLayout._(this.offsets, this.counts, this.defaults, this.names);
 
   factory MorphLayout._of(ModelData model) {
-    final offsets = Int32List(model.nodes.length)..fillRange(
-      0,
-      model.nodes.length,
-      -1,
-    );
+    final offsets = Int32List(model.nodes.length)
+      ..fillRange(0, model.nodes.length, -1);
     final counts = Int32List(model.nodes.length);
     final defaults = <double>[];
     final names = <String>[];

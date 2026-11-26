@@ -14,6 +14,7 @@ export 'lighting_3d.dart';
 export 'morph_deformer.dart';
 export 'null_shaders.dart';
 export 'overlay_draw.dart';
+export 'particle_draw.dart';
 export 'posed_model.dart';
 export 'render_3d_scene.dart';
 export 'render_3d_view.dart';

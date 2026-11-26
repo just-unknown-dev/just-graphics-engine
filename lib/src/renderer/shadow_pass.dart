@@ -123,21 +123,131 @@ extension _ShadowPass on Renderer3D {
     );
     ClipFixup.flipY(fit.projection, _gpuShadowProjection);
     _gpuShadowViewProjection.setProduct(_gpuShadowProjection, fit.view);
+    _drawDepths(
+      commands,
+      joints,
+      map,
+      depth,
+      _gpuShadowViewProjection,
+      casters,
+      batchCasters,
+      clear: 1,
+      shadow: true,
+    );
+    return map;
+  }
+
+  /// The scene's depth seen from the camera, for soft particles: what the
+  /// opaque draws and batches of this frame cover, as the clip z the
+  /// camera sees there, at [softParticleScale] of [width] × [height] —
+  /// drawn as shadow casters are, into an `r32f` colour target.
+  GpuTexture _sceneDepthPass(
+    GpuCommands commands,
+    GpuTexture? joints,
+    int width,
+    int height,
+  ) {
+    final scale = softParticleScale.clamp(0.125, 1.0);
+    final w = math.max(1, (width * scale).round());
+    final h = math.max(1, (height * scale).round());
+    final map = targets.acquire(
+      GpuTextureDesc(
+        width: w,
+        height: h,
+        format: GpuFormat.r32f,
+        renderTarget: true,
+      ),
+    );
+    final depth = targets.acquire(
+      GpuTextureDesc(
+        width: w,
+        height: h,
+        format: device.caps.depthFormat,
+        storage: GpuStorage.transient,
+        renderTarget: true,
+        shaderRead: false,
+      ),
+    );
+    // Only what lies behind the soft particles: the opaque draws and
+    // batches within the frustum cut down to the rectangle round them.
+    var casters = _opaque;
+    var batches = _batches;
+    final whole =
+        _softX0 <= -0.98 &&
+        _softX1 >= 0.98 &&
+        _softY0 <= -0.98 &&
+        _softY1 >= 0.98;
+    if (!whole) {
+      final sx = 2 / (_softX1 - _softX0), sy = 2 / (_softY1 - _softY0);
+      _softCrop.setIdentity();
+      _softCrop.storage
+        ..[0] = sx
+        ..[5] = sy
+        ..[12] = -(_softX1 + _softX0) / (_softX1 - _softX0)
+        ..[13] = -(_softY1 + _softY0) / (_softY1 - _softY0);
+      _softViewProjection.setProduct(_softCrop, _engineViewProjection);
+      _softFrustum.setFromViewProjection(_softViewProjection);
+      _softCasters.clear();
+      _softBatches.clear();
+      for (final draw in _opaque) {
+        if (_softFrustum.intersectsAabb(draw.$3.bounds)) _softCasters.add(draw);
+      }
+      for (final batch in _batches) {
+        if (_softFrustum.intersectsAabb(batch.bounds)) _softBatches.add(batch);
+      }
+      casters = _softCasters;
+      batches = _softBatches;
+    }
+    _drawDepths(
+      commands,
+      joints,
+      map,
+      depth,
+      _gpuViewProjection,
+      casters,
+      batches,
+      clear: Renderer3D._farDepth,
+      shadow: false,
+    );
+    return map;
+  }
+
+  /// Draws [casters] and [batchCasters] into [map] (cleared to [clear]),
+  /// each fragment's clip z through [viewProjection] in its red channel —
+  /// the sun's shadow map, or the camera's depth ([shadow] false).
+  void _drawDepths(
+    GpuCommands commands,
+    GpuTexture? joints,
+    GpuTexture map,
+    GpuTexture depth,
+    Matrix4 viewProjection,
+    List<_Draw> casters,
+    List<InstanceBatch> batchCasters, {
+    required double clear,
+    required bool shadow,
+  }) {
     final block = _pipelines[Renderer3DPipelines.shadow].uniformBlock(
       'Shadow',
     )!;
     final shadowUniforms = device.frameData(
-      (_writers.of(block)..matrix4(
-            block.offsetOf('light_view_projection')!,
-            _gpuShadowViewProjection,
-          ))
+      (_writers.of(block)
+            ..matrix4(block.offsetOf('light_view_projection')!, viewProjection))
           .bytes,
     );
     final pass = commands.beginPass(
       GpuRenderTargets([
-        GpuColorTarget(map, clear: (1.0, 1.0, 1.0, 1.0)),
+        GpuColorTarget(map, clear: (clear, clear, clear, 1.0)),
       ], depth: GpuDepthTarget(depth)),
     );
+    void counted() {
+      stats.drawCalls += 1;
+      if (shadow) {
+        stats.shadowDrawCalls += 1;
+      } else {
+        stats.depthDrawCalls += 1;
+      }
+    }
+
     final uniformSkins = skinning == SkinningMode.uniforms;
 
     // Switches to the pipeline of [skinned], [masked] draws when it isn't
@@ -215,9 +325,7 @@ extension _ShadowPass on Renderer3D {
       pass
         ..setIndexBuffer(primitive.indices.view(), primitive.indexType)
         ..drawIndexed(primitive.indexCount, instances: end - start);
-      stats
-        ..drawCalls += 1
-        ..shadowDrawCalls += 1;
+      counted();
       start = end;
     }
     for (final batch in batchCasters) {
@@ -230,11 +338,8 @@ extension _ShadowPass on Renderer3D {
         ..setVertexBuffer(1, _batchBuffer(batch))
         ..setIndexBuffer(primitive.indices.view(), primitive.indexType)
         ..drawIndexed(primitive.indexCount, instances: batch.count);
-      stats
-        ..drawCalls += 1
-        ..shadowDrawCalls += 1;
+      counted();
     }
-    return map;
   }
 
   /// Binds what an alpha-masked caster is cut out by: [material]'s base

@@ -4,6 +4,7 @@ import 'gpu_model.dart';
 import 'instance_batch.dart';
 import 'lighting_3d.dart';
 import 'overlay_draw.dart';
+import 'particle_draw.dart';
 import 'posed_model.dart';
 import 'skinning.dart';
 
@@ -109,6 +110,19 @@ final class Render3DScene {
 
   /// Lines drawn over everything else: a selection's highlight.
   final List<OverlayDraw> overlays = [];
+
+  /// Particles, drawn after the transparent meshes in this order: one
+  /// instanced call each (write them back to front).
+  final List<ParticleDraw3D> particles = [];
+
+  /// Particle trails, drawn in the particle pass before [particles]: one
+  /// call each.
+  final List<ParticleRibbonDraw3D> ribbons = [];
+
+  /// Mesh particles: batches drawn with [batches] (culled, lit and
+  /// shadowed as they are), kept apart so whoever fills [batches] from a
+  /// world never clears them. Usually [InstanceBatch.streamed].
+  final List<InstanceBatch> particleMeshes = [];
 
   /// The sun.
   final Directional3DLight sun = Directional3DLight();

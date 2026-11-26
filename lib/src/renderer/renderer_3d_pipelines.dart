@@ -4,6 +4,7 @@ import '../assets/model_data.dart';
 import '../gpu/gpu_formats.dart';
 import '../gpu/pipeline_set.dart';
 import 'instance_batch.dart';
+import 'particle_draw.dart';
 
 // The pipelines and vertex layouts `Renderer3D` draws with: renderer
 // plumbing, not exported.
@@ -187,6 +188,39 @@ const GpuVertexLayout _fullscreenLayout = GpuVertexLayout([
   ),
 ]);
 
+/// Particles: a quad's six corners, then one particle per instance
+/// ([kParticleFloats] floats, see [ParticleDraw3D]).
+const GpuVertexLayout _particleLayout = GpuVertexLayout([
+  GpuVertexBufferLayout(
+    stride: 8,
+    attributes: [GpuVertexAttribute('corner', GpuVertexFormat.float2, 0)],
+  ),
+  GpuVertexBufferLayout(
+    stride: kParticleFloats * 4,
+    perInstance: true,
+    attributes: [
+      GpuVertexAttribute('center_width', GpuVertexFormat.float4, 0),
+      GpuVertexAttribute('axis_height', GpuVertexFormat.float4, 16),
+      GpuVertexAttribute('color', GpuVertexFormat.float4, 32),
+      GpuVertexAttribute('uv_rect', GpuVertexFormat.float4, 48),
+      GpuVertexAttribute('params', GpuVertexFormat.float4, 64),
+    ],
+  ),
+]);
+
+/// Particle trails: a vertex each, built on the CPU (see
+/// [ParticleRibbonDraw3D]).
+const GpuVertexLayout _ribbonLayout = GpuVertexLayout([
+  GpuVertexBufferLayout(
+    stride: kRibbonVertexFloats * 4,
+    attributes: [
+      GpuVertexAttribute('position', GpuVertexFormat.float3, 0),
+      GpuVertexAttribute('texcoord', GpuVertexFormat.float2, 12),
+      GpuVertexAttribute('color', GpuVertexFormat.float4, 20),
+    ],
+  ),
+]);
+
 /// The pipelines `Renderer3D` draws with.
 @internal
 abstract final class Renderer3DPipelines {
@@ -311,6 +345,20 @@ abstract final class Renderer3DPipelines {
     layout: _shadowSkinnedUniformLayout,
   );
 
+  /// Particles: quads from their instance data, premultiplied.
+  static const particle = PipelineSpec(
+    'ParticleVertex',
+    'ParticleFragment',
+    layout: _particleLayout,
+  );
+
+  /// Particle trails: strips built on the CPU, drawn as particles are.
+  static const ribbon = PipelineSpec(
+    'RibbonVertex',
+    'ParticleFragment',
+    layout: _ribbonLayout,
+  );
+
   /// All of them.
   static const all = [
     lit,
@@ -330,5 +378,7 @@ abstract final class Renderer3DPipelines {
     wire,
     wireSkinned,
     wireSkinnedUniform,
+    particle,
+    ribbon,
   ];
 }

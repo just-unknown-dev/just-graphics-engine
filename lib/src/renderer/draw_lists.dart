@@ -91,15 +91,19 @@ extension _DrawLists on Renderer3D {
   /// their reach, by material so each material is bound once.
   void _collectBatches(Render3DScene scene, Render3DView view) {
     _batches.clear();
-    for (final batch in scene.batches) {
-      if (!batch.visible || batch.count == 0) continue;
+    _streamedViews.clear();
+    void add(InstanceBatch batch) {
+      if (!batch.visible || batch.count == 0) return;
       if (!_frustum.intersectsAabb(batch.bounds) ||
           !_withinReach(batch, view)) {
         stats.culled += batch.count;
-        continue;
+        return;
       }
       _batches.add(batch);
     }
+
+    scene.batches.forEach(add);
+    scene.particleMeshes.forEach(add);
     _batches.sort((a, b) {
       final m = _materialId(a.material).compareTo(_materialId(b.material));
       return m != 0
@@ -115,17 +119,29 @@ extension _DrawLists on Renderer3D {
     ShadowFit fit,
     List<InstanceBatch> casters,
   ) {
-    for (final batch in scene.batches) {
-      if (!batch.visible || !batch.castShadows || batch.count == 0) continue;
-      if (!_withinReach(batch, view)) continue;
-      if (!fit.frustum.intersectsAabb(batch.bounds)) continue;
+    void add(InstanceBatch batch) {
+      if (!batch.visible || !batch.castShadows || batch.count == 0) return;
+      if (!_withinReach(batch, view)) return;
+      if (!fit.frustum.intersectsAabb(batch.bounds)) return;
       casters.add(batch);
       stats.shadowCasters += batch.count;
     }
+
+    scene.batches.forEach(add);
+    scene.particleMeshes.forEach(add);
   }
 
-  /// [batch]'s instances on the GPU, uploaded again when they changed.
+  /// [batch]'s instances on the GPU, uploaded again when they changed —
+  /// or, streamed, copied into this frame's memory once.
   GpuBufferView _batchBuffer(InstanceBatch batch) {
+    if (batch.streamed) {
+      return _streamedViews[batch] ??= device.frameData(
+        batch.data.buffer.asByteData(
+          batch.data.offsetInBytes,
+          batch.data.lengthInBytes,
+        ),
+      );
+    }
     var upload = _batchUploads[batch];
     if (upload == null || upload.revision != batch.revision) {
       final data = batch.data;

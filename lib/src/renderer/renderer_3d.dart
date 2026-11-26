@@ -5,11 +5,13 @@ import 'dart:typed_data';
 import 'package:just_dart/just_dart.dart';
 
 import '../assets/model_data.dart';
+import '../assets/particle_atlas.dart';
 import '../gpu/gpu.dart';
 import 'gpu_model.dart';
 import 'instance_batch.dart';
 import 'lighting_3d.dart';
 import 'overlay_draw.dart';
+import 'particle_draw.dart';
 import 'render_3d_scene.dart';
 import 'render_3d_view.dart';
 import 'renderer_3d_pipelines.dart';
@@ -20,6 +22,7 @@ part 'draw_lists.dart';
 part 'editor_lines.dart';
 part 'frame_uniforms.dart';
 part 'joint_palettes.dart';
+part 'particle_pass.dart';
 part 'post_process_3d.dart';
 part 'shadow_pass.dart';
 
@@ -88,12 +91,23 @@ final class Render3DStats {
   /// Joints uploaded.
   int joints = 0;
 
+  /// Particles drawn.
+  int particles = 0;
+
+  /// Particle trail triangles drawn.
+  int ribbonTriangles = 0;
+
+  /// Draws into the scene's depth for soft particles
+  /// ([Renderer3D.softParticles]), within [drawCalls].
+  int depthDrawCalls = 0;
+
   @override
   String toString() =>
       'Render3DStats(draws $drawCalls (shadow $shadowDrawCalls), instances '
       '$instances (skinned $skinnedInstances), casters $shadowCasters, '
       'triangles $triangles, culled $culled, batches $batches, lights $lights, '
-      'joints $joints)';
+      'joints $joints, particles $particles, ribbon triangles '
+      '$ribbonTriangles, depth draws $depthDrawCalls)';
 }
 
 /// One draw of a frame's lists: its sort key, its squared distance from
@@ -272,6 +286,16 @@ final class Renderer3D {
   final Map<GpuPrimitive, int> _primitiveIds = {};
   final List<InstanceBatch> _batches = [];
   final List<List<InstanceBatch>> _batchCasters = [[], []];
+  // Streamed batches' instances in this frame's memory, copied once each.
+  final Map<InstanceBatch, GpuBufferView> _streamedViews = Map.identity();
+  // Soft particles: where on screen they are (clip space), and the draws
+  // behind them that the scene's depth is drawn from.
+  double _softX0 = -1, _softY0 = -1, _softX1 = 1, _softY1 = 1;
+  final Matrix4 _softCrop = Matrix4.identity();
+  final Matrix4 _softViewProjection = Matrix4.identity();
+  final Frustum _softFrustum = Frustum();
+  final List<_Draw> _softCasters = [];
+  final List<InstanceBatch> _softBatches = [];
   final Float32List _single = Float32List(kSkinnedInstanceFloats);
   Float32List _instanceData = Float32List(kSkinnedInstanceFloats * 256);
   final _UniformWriters _writers = _UniformWriters();
@@ -293,6 +317,71 @@ final class Renderer3D {
   // their own.
   final List<GpuTexture> _spareJoints = [];
   int _inFlight = 0;
+
+  /// Whether particles with a softness fade out before what is behind
+  /// them. Soft particles cost a pass of their own: the frame's opaque
+  /// draws and batches drawn again into a depth target (about as many draw
+  /// calls as they are, at [softParticleScale] of the pixels) — on only in
+  /// frames that hold a soft particle. Off, they draw with hard edges.
+  bool softParticles = true;
+
+  /// The share of the view's width and height the scene's depth is drawn
+  /// at for soft particles (0.125–1): half by default, enough for a fade.
+  double softParticleScale = 0.5;
+
+  /// The clip z a soft particle reads where nothing is drawn: far beyond
+  /// any fade.
+  static const double _farDepth = 1e30;
+
+  // Particles: the built-in sprites (made on first use, or by
+  // [warmParticles]), the quad every particle is drawn from, and the view
+  // the frame is seen from (its rows are the camera's axes).
+  ParticleAtlasData? _particleAtlasData;
+  GpuTexture? _particleAtlas;
+  GpuBuffer? _particleQuad;
+  Matrix4 _viewForParticles = Matrix4.identity();
+
+  /// The built-in particle sprites, made the first time asked.
+  ParticleAtlasData get particleAtlas =>
+      _particleAtlasData ??= ParticleAtlasData.build(
+        maxLevels: device.maxMipLevels(
+          ParticleAtlasData.cells * 128,
+          ParticleAtlasData.cells * 128,
+        ),
+      );
+
+  /// Makes the built-in particle sprites' texture now, rather than when the
+  /// first particle is drawn (a stall of a few milliseconds mid-game).
+  void warmParticles() => _particleAtlasTexture();
+
+  GpuTexture _particleAtlasTexture() {
+    final made = _particleAtlas;
+    if (made != null) return made;
+    final data = particleAtlas;
+    final texture = device.createTexture(
+      GpuTextureDesc(
+        width: data.size,
+        height: data.size,
+        storage: GpuStorage.host,
+        mipLevels: data.levels.length,
+      ),
+    );
+    for (var level = 0; level < data.levels.length; level++) {
+      final pixels = data.levels[level];
+      texture.upload(
+        pixels.buffer.asByteData(pixels.offsetInBytes, pixels.lengthInBytes),
+        mipLevel: level,
+      );
+    }
+    return _particleAtlas = texture;
+  }
+
+  GpuBuffer _particleQuadBuffer() => _particleQuad ??= device.createBuffer(
+    Float32List.fromList([
+      -0.5, -0.5, 0.5, -0.5, 0.5, 0.5, //
+      -0.5, -0.5, 0.5, 0.5, -0.5, 0.5,
+    ]).buffer.asByteData(),
+  );
 
   bool _skinned(MeshInstance i) => i.skin != null && i.primitive.skin != null;
 
@@ -468,10 +557,18 @@ final class Renderer3D {
           )
         : GpuColorTarget(resolved, clear: clear);
 
+    final filled = viewMode != Render3DViewMode.wireframe;
+    // Soft particles fade against the scene's depth, drawn first.
+    final sceneDepth =
+        filled &&
+            softParticles &&
+            (_opaque.isNotEmpty || _batches.isNotEmpty) &&
+            _wantsSceneDepth(scene, view)
+        ? _sceneDepthPass(commands, joints, width, height)
+        : null;
     final pass = commands.beginPass(
       GpuRenderTargets([color], depth: GpuDepthTarget(depth)),
     );
-    final filled = viewMode != Render3DViewMode.wireframe;
     if (filled) {
       _drawList(pass, _opaque, bindings, transparent: false);
       _drawBatches(pass, bindings);
@@ -479,6 +576,10 @@ final class Renderer3D {
     if (env.sky) _drawSky(pass, scene, view, toDisplay: !hdr);
     if (filled && _transparent.isNotEmpty) {
       _drawList(pass, _transparent, bindings, transparent: true);
+    }
+    if (filled) {
+      _viewForParticles = view.view;
+      _drawParticles(pass, scene, frameUniforms, sceneDepth);
     }
     // First-person hands over it all, through their own lens, their depth
     // in the nearest sliver of the range: the world never covers them.
@@ -566,6 +667,9 @@ final class Renderer3D {
       ..culled = 0
       ..batches = 0
       ..lights = 0
-      ..joints = 0;
+      ..joints = 0
+      ..particles = 0
+      ..ribbonTriangles = 0
+      ..depthDrawCalls = 0;
   }
 }

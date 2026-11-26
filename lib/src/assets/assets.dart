@@ -17,6 +17,8 @@ export 'model_cooker.dart';
 export 'model_data.dart';
 export 'model_import_settings.dart';
 export 'model_loader.dart';
+export 'particle_atlas.dart';
+export 'particle_meshes.dart';
 export 'pose.dart';
 export 'radiance_hdr.dart';
 export 'shape_3d_mesh.dart';

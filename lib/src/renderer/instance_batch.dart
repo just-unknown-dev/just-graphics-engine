@@ -32,6 +32,12 @@ final class InstanceBatch {
   /// Casts shadows.
   bool castShadows = true;
 
+  /// Whether its instances are written anew every frame (mesh particles):
+  /// then they are copied into the frame's own memory each frame they are
+  /// drawn, rather than into a GPU buffer of the batch's own each time they
+  /// change.
+  bool streamed = false;
+
   /// Not drawn when its bounds are further than this from the camera, in
   /// metres: small things far away (the grass of the next field).
   double maxDistance = double.infinity;
@@ -62,6 +68,32 @@ final class InstanceBatch {
   bool get mirrored => _mirrored;
 
   final Aabb3 _one = Aabb3();
+
+  /// Makes room for [instances] instances, keeping those written, and gives
+  /// the buffer they are written into ([kBatchInstanceFloats] floats each,
+  /// with [writeInstance]): for instances written in place every frame,
+  /// with nothing allocated once it is large enough. [setWritten] says how
+  /// many were.
+  Float32List reserve(int instances) {
+    final need = instances * kBatchInstanceFloats;
+    if (_data.length < need) {
+      var length = _data.isEmpty ? 64 * kBatchInstanceFloats : _data.length;
+      while (length < need) {
+        length *= 2;
+      }
+      _data = Float32List(length)..setAll(0, _data);
+    }
+    return _data;
+  }
+
+  /// Says [count] instances were written into [reserve]'s buffer; [bounds]
+  /// must already hold them all; [mirrored] says whether they are mirrored
+  /// (see the [mirrored] getter).
+  void setWritten(int count, {bool mirrored = false}) {
+    _count = count;
+    _mirrored = mirrored;
+    _revision++;
+  }
 
   /// Replaces the instances with one at each of [worlds] (world from
   /// local), and their [bounds] with what [primitive]'s bounds become there.

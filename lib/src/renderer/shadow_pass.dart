@@ -145,9 +145,10 @@ extension _ShadowPass on Renderer3D {
     GpuCommands commands,
     GpuTexture? joints,
     int width,
-    int height,
-  ) {
-    final scale = softParticleScale.clamp(0.125, 1.0);
+    int height, {
+    required double scale,
+  }) {
+    scale = scale.clamp(0.125, 1.0);
     final w = math.max(1, (width * scale).round());
     final h = math.max(1, (height * scale).round());
     final map = targets.acquire(
@@ -168,8 +169,9 @@ extension _ShadowPass on Renderer3D {
         shaderRead: false,
       ),
     );
-    // Only what lies behind the soft particles: the opaque draws and
-    // batches within the frustum cut down to the rectangle round them.
+    // Only what lies behind the soft particles and projected decals: the
+    // opaque draws and batches within the frustum cut down to the
+    // rectangle round them.
     var casters = _opaque;
     var batches = _batches;
     final whole =

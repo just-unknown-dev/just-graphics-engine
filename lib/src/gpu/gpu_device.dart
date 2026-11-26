@@ -338,6 +338,10 @@ enum GpuBlend {
 
   /// Add.
   additive,
+
+  /// Multiply what is there by the colour drawn (its alpha left as it
+  /// was): darkening, as projected decals do.
+  multiply,
 }
 
 /// Records draws into one set of targets.

@@ -8,6 +8,7 @@ library;
 
 export 'animation_clip.dart';
 export 'cooked_model.dart';
+export 'decal_atlas.dart';
 export 'environment_map_data.dart';
 export 'gltf/gltf_to_model.dart' show supportedGltfExtensions;
 export 'gltf/gltf_writer.dart';

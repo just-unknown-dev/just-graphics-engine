@@ -16,6 +16,7 @@ export 'null_shaders.dart';
 export 'overlay_draw.dart';
 export 'particle_draw.dart';
 export 'posed_model.dart';
+export 'projected_decal.dart';
 export 'render_3d_scene.dart';
 export 'render_3d_view.dart';
 export 'renderer_3d.dart';

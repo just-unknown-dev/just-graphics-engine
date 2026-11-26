@@ -41,6 +41,10 @@ extension _JointPalettes on Renderer3D {
     for (final overlay in scene.overlays) {
       take(overlay.skin, overlay.primitive);
     }
+    // Decals on a skinned body share its palette.
+    for (final (_, _, instance) in _decals) {
+      take(instance.skin, instance.primitive);
+    }
     if (_palettes.isEmpty) return null;
 
     const width = Renderer3D.jointsPerRow * 3;

@@ -6,6 +6,7 @@ import 'lighting_3d.dart';
 import 'overlay_draw.dart';
 import 'particle_draw.dart';
 import 'posed_model.dart';
+import 'projected_decal.dart';
 import 'skinning.dart';
 
 /// glTF is +Y up; the engine is +Y down with +Z into the screen. A 180°
@@ -110,6 +111,17 @@ final class Render3DScene {
 
   /// Lines drawn over everything else: a selection's highlight.
   final List<OverlayDraw> overlays = [];
+
+  /// Decals: marks laid on surfaces, cut from their triangles (blended lit
+  /// materials). Drawn after the opaque meshes and batches, in this order
+  /// (a later one over an earlier), before anything transparent; never
+  /// casting shadows.
+  final List<MeshInstance> decals = [];
+
+  /// Projected decals: darkening whatever is drawn in their boxes, read
+  /// from the scene's depth. Drawn after [decals] in one instanced call,
+  /// while [Renderer3D.projectedDecals] is on.
+  final List<ProjectedDecal3D> projectedDecals = [];
 
   /// Particles, drawn after the transparent meshes in this order: one
   /// instanced call each (write them back to front).

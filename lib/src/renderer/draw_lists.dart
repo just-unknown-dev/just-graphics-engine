@@ -73,6 +73,17 @@ extension _DrawLists on Renderer3D {
         ));
       }
     }
+    // Decals in the order given: a later one lies over an earlier.
+    _decals.clear();
+    for (final decal in scene.decals) {
+      if (!decal.visible) continue;
+      if (!_frustum.intersectsAabb(decal.bounds)) {
+        stats.culled++;
+        continue;
+      }
+      _decals.add((0, 0, decal));
+      stats.decals++;
+    }
     _opaque.sort((a, b) => a.$1.compareTo(b.$1));
     _viewmodelOpaque.sort((a, b) => a.$1.compareTo(b.$1));
     // Back to front by the exact distance (a bucket would put two panes a

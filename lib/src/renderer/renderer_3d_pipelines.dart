@@ -5,6 +5,7 @@ import '../gpu/gpu_formats.dart';
 import '../gpu/pipeline_set.dart';
 import 'instance_batch.dart';
 import 'particle_draw.dart';
+import 'projected_decal.dart';
 
 // The pipelines and vertex layouts `Renderer3D` draws with: renderer
 // plumbing, not exported.
@@ -208,6 +209,33 @@ const GpuVertexLayout _particleLayout = GpuVertexLayout([
   ),
 ]);
 
+/// Projected decals: a box's 36 corners (the unit cube, −0.5..0.5), then
+/// one decal per instance ([kProjectedDecalFloats] floats, see
+/// [ProjectedDecal3D.writeInto]).
+const GpuVertexLayout _projectedDecalLayout = GpuVertexLayout([
+  GpuVertexBufferLayout(
+    stride: 12,
+    attributes: [GpuVertexAttribute('corner', GpuVertexFormat.float3, 0)],
+  ),
+  GpuVertexBufferLayout(
+    stride: kProjectedDecalFloats * 4,
+    perInstance: true,
+    attributes: [
+      GpuVertexAttribute('box_0', GpuVertexFormat.float4, 0),
+      GpuVertexAttribute('box_1', GpuVertexFormat.float4, 16),
+      GpuVertexAttribute('box_2', GpuVertexFormat.float4, 32),
+      GpuVertexAttribute('box_3', GpuVertexFormat.float4, 48),
+      GpuVertexAttribute('inv_0', GpuVertexFormat.float4, 64),
+      GpuVertexAttribute('inv_1', GpuVertexFormat.float4, 80),
+      GpuVertexAttribute('inv_2', GpuVertexFormat.float4, 96),
+      GpuVertexAttribute('uv_rect', GpuVertexFormat.float4, 112),
+      GpuVertexAttribute('tint', GpuVertexFormat.float4, 128),
+      GpuVertexAttribute('facing', GpuVertexFormat.float4, 144),
+      GpuVertexAttribute('angles', GpuVertexFormat.float4, 160),
+    ],
+  ),
+]);
+
 /// Particle trails: a vertex each, built on the CPU (see
 /// [ParticleRibbonDraw3D]).
 const GpuVertexLayout _ribbonLayout = GpuVertexLayout([
@@ -359,6 +387,14 @@ abstract final class Renderer3DPipelines {
     layout: _ribbonLayout,
   );
 
+  /// Projected decals: boxes over the scene, multiplied into what lies in
+  /// them.
+  static const projectedDecal = PipelineSpec(
+    'ProjectedDecalVertex',
+    'ProjectedDecalFragment',
+    layout: _projectedDecalLayout,
+  );
+
   /// All of them.
   static const all = [
     lit,
@@ -380,5 +416,6 @@ abstract final class Renderer3DPipelines {
     wireSkinnedUniform,
     particle,
     ribbon,
+    projectedDecal,
   ];
 }

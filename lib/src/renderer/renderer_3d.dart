@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:just_dart/just_dart.dart';
 
 import '../assets/model_data.dart';
+import '../assets/decal_atlas.dart';
 import '../assets/particle_atlas.dart';
 import '../gpu/gpu.dart';
 import 'gpu_model.dart';
@@ -12,6 +13,7 @@ import 'instance_batch.dart';
 import 'lighting_3d.dart';
 import 'overlay_draw.dart';
 import 'particle_draw.dart';
+import 'projected_decal.dart';
 import 'render_3d_scene.dart';
 import 'render_3d_view.dart';
 import 'renderer_3d_pipelines.dart';
@@ -24,6 +26,7 @@ part 'frame_uniforms.dart';
 part 'joint_palettes.dart';
 part 'particle_pass.dart';
 part 'post_process_3d.dart';
+part 'projected_decal_pass.dart';
 part 'shadow_pass.dart';
 
 /// How the renderer draws the scene: as it looks, flat-lit to read shapes
@@ -94,11 +97,18 @@ final class Render3DStats {
   /// Particles drawn.
   int particles = 0;
 
+  /// Decal meshes drawn.
+  int decals = 0;
+
+  /// Projected decals drawn ([Render3DScene.projectedDecals]).
+  int projectedDecals = 0;
+
   /// Particle trail triangles drawn.
   int ribbonTriangles = 0;
 
   /// Draws into the scene's depth for soft particles
-  /// ([Renderer3D.softParticles]), within [drawCalls].
+  /// ([Renderer3D.softParticles]) and projected decals, within
+  /// [drawCalls].
   int depthDrawCalls = 0;
 
   @override
@@ -107,7 +117,8 @@ final class Render3DStats {
       '$instances (skinned $skinnedInstances), casters $shadowCasters, '
       'triangles $triangles, culled $culled, batches $batches, lights $lights, '
       'joints $joints, particles $particles, ribbon triangles '
-      '$ribbonTriangles, depth draws $depthDrawCalls)';
+      '$ribbonTriangles, depth draws $depthDrawCalls, decals $decals, '
+      'projected decals $projectedDecals)';
 }
 
 /// One draw of a frame's lists: its sort key, its squared distance from
@@ -279,6 +290,7 @@ final class Renderer3D {
   double _cascadeSplit = 0;
   final List<_Draw> _opaque = [];
   final List<_Draw> _transparent = [];
+  final List<_Draw> _decals = [];
   final List<_Draw> _viewmodelOpaque = [];
   final List<_Draw> _viewmodelTransparent = [];
   final List<List<_Draw>> _casters = [[], []];
@@ -296,6 +308,11 @@ final class Renderer3D {
   final Frustum _softFrustum = Frustum();
   final List<_Draw> _softCasters = [];
   final List<InstanceBatch> _softBatches = [];
+  // Projected decals in view this frame, packed for their pass.
+  Float32List _projectedData = Float32List(kProjectedDecalFloats * 16);
+  int _projectedCount = 0;
+  final Matrix4 _projectedInverse = Matrix4.identity();
+  GpuBuffer? _projectedBox;
   final Float32List _single = Float32List(kSkinnedInstanceFloats);
   Float32List _instanceData = Float32List(kSkinnedInstanceFloats * 256);
   final _UniformWriters _writers = _UniformWriters();
@@ -329,6 +346,12 @@ final class Renderer3D {
   /// at for soft particles (0.125–1): half by default, enough for a fade.
   double softParticleScale = 0.5;
 
+  /// Whether [Render3DScene.projectedDecals] are drawn. They read the
+  /// scene's depth, drawn for them at full size in frames that have one in
+  /// view: a pass of about as many draw calls as the opaque meshes and
+  /// batches behind them — for desktops, not phones.
+  bool projectedDecals = true;
+
   /// The clip z a soft particle reads where nothing is drawn: far beyond
   /// any fade.
   static const double _farDepth = 1e30;
@@ -340,6 +363,55 @@ final class Renderer3D {
   GpuTexture? _particleAtlas;
   GpuBuffer? _particleQuad;
   Matrix4 _viewForParticles = Matrix4.identity();
+
+  // Decals: the built-in ones (made on first use, or by [warmDecals]).
+  DecalAtlasData? _decalAtlasData;
+  (GpuTexture, GpuTexture, GpuTexture)? _decalTextures;
+
+  /// The built-in decals, made the first time asked.
+  DecalAtlasData get decalAtlas => _decalAtlasData ??= DecalAtlasData.build(
+    maxLevels: device.maxMipLevels(
+      DecalAtlasData.cells * 128,
+      DecalAtlasData.cells * 128,
+    ),
+  );
+
+  /// The built-in decals' textures — colour (sRGB), metal-rough and normal
+  /// — made the first time asked: what a decal's material draws with.
+  (GpuTexture color, GpuTexture surface, GpuTexture normal) decalTextures() {
+    final made = _decalTextures;
+    if (made != null) return made;
+    final data = decalAtlas;
+    GpuTexture upload(List<Uint8List> levels, GpuFormat format) {
+      final texture = device.createTexture(
+        GpuTextureDesc(
+          width: data.size,
+          height: data.size,
+          format: format,
+          storage: GpuStorage.host,
+          mipLevels: levels.length,
+        ),
+      );
+      for (var level = 0; level < levels.length; level++) {
+        final pixels = levels[level];
+        texture.upload(
+          pixels.buffer.asByteData(pixels.offsetInBytes, pixels.lengthInBytes),
+          mipLevel: level,
+        );
+      }
+      return texture;
+    }
+
+    return _decalTextures = (
+      upload(data.color, GpuFormat.rgba8Srgb),
+      upload(data.surface, GpuFormat.rgba8),
+      upload(data.normal, GpuFormat.rgba8),
+    );
+  }
+
+  /// Makes the built-in decals' textures now, rather than when the first
+  /// decal's material asks.
+  void warmDecals() => decalTextures();
 
   /// The built-in particle sprites, made the first time asked.
   ParticleAtlasData get particleAtlas =>
@@ -558,13 +630,23 @@ final class Renderer3D {
         : GpuColorTarget(resolved, clear: clear);
 
     final filled = viewMode != Render3DViewMode.wireframe;
-    // Soft particles fade against the scene's depth, drawn first.
-    final sceneDepth =
-        filled &&
-            softParticles &&
-            (_opaque.isNotEmpty || _batches.isNotEmpty) &&
-            _wantsSceneDepth(scene, view)
-        ? _sceneDepthPass(commands, joints, width, height)
+    // Soft particles fade against the scene's depth, and projected decals
+    // find what they lie on in it: drawn first, round them all.
+    final surfaces = filled && (_opaque.isNotEmpty || _batches.isNotEmpty);
+    final soft = surfaces && softParticles && _wantsSceneDepth(scene, view);
+    final projected =
+        surfaces &&
+        projectedDecals &&
+        scene.projectedDecals.isNotEmpty &&
+        _collectProjectedDecals(scene, widen: soft);
+    final sceneDepth = soft || projected
+        ? _sceneDepthPass(
+            commands,
+            joints,
+            width,
+            height,
+            scale: projected ? 1 : softParticleScale,
+          )
         : null;
     final pass = commands.beginPass(
       GpuRenderTargets([color], depth: GpuDepthTarget(depth)),
@@ -572,6 +654,12 @@ final class Renderer3D {
     if (filled) {
       _drawList(pass, _opaque, bindings, transparent: false);
       _drawBatches(pass, bindings);
+      // Decals over what they lie on, before the sky and anything seen
+      // through.
+      if (_decals.isNotEmpty) {
+        _drawList(pass, _decals, bindings, transparent: true);
+      }
+      if (projected) _drawProjectedDecals(pass, sceneDepth!);
     }
     if (env.sky) _drawSky(pass, scene, view, toDisplay: !hdr);
     if (filled && _transparent.isNotEmpty) {
@@ -579,7 +667,7 @@ final class Renderer3D {
     }
     if (filled) {
       _viewForParticles = view.view;
-      _drawParticles(pass, scene, frameUniforms, sceneDepth);
+      _drawParticles(pass, scene, frameUniforms, soft ? sceneDepth : null);
     }
     // First-person hands over it all, through their own lens, their depth
     // in the nearest sliver of the range: the world never covers them.
@@ -670,6 +758,8 @@ final class Renderer3D {
       ..joints = 0
       ..particles = 0
       ..ribbonTriangles = 0
-      ..depthDrawCalls = 0;
+      ..depthDrawCalls = 0
+      ..decals = 0
+      ..projectedDecals = 0;
   }
 }

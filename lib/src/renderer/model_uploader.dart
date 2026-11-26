@@ -76,6 +76,12 @@ final class ModelUploader {
   /// never draws them.
   bool keepEdges = false;
 
+  /// Whether primitives keep their vertices and indices on the CPU
+  /// ([GpuPrimitive.data]), for decals to be cut from. On by default: a
+  /// model's are the arrays its `ModelData` holds anyway; a shape's or a
+  /// provider's cost their size again.
+  bool keepGeometry = true;
+
   /// Whether textures are decoded and uploaded. Off where nothing is drawn
   /// (a null device standing in for a GPU that isn't there): every map is
   /// then its 1×1 default, and no image is decoded or mipped.
@@ -226,6 +232,7 @@ final class ModelUploader {
           ? null
           : device.createBuffer(edges.buffer.asByteData()),
       edgeIndexCount: edges?.length ?? 0,
+      data: keepGeometry ? p : null,
     );
   }
 

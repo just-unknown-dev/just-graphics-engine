@@ -90,6 +90,7 @@ final class GpuPrimitive {
     this.skin, {
     this.edges,
     this.edgeIndexCount = 0,
+    this.data,
   });
 
   /// [kVertexFloats] floats per vertex.
@@ -126,7 +127,14 @@ final class GpuPrimitive {
     skin,
     edges: edges,
     edgeIndexCount: edgeIndexCount,
+    data: data,
   );
+
+  /// Its vertices and indices on the CPU, as uploaded (a model's are its
+  /// `ModelData`'s own arrays, so keeping them costs nothing more): what
+  /// decals are cut from. Null when the uploader was asked not to keep
+  /// them ([ModelUploader.keepGeometry] off).
+  final PrimitiveData? data;
 
   /// Its triangles' edges, each once, as pairs of 32-bit indices: what a
   /// wireframe or a selection's highlight draws. Kept only when the

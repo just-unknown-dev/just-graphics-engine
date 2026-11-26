@@ -98,5 +98,13 @@
     "RibbonVertex": {
         "type": "vertex",
         "file": "shaders/core/ribbon.vert"
+    },
+    "ProjectedDecalVertex": {
+        "type": "vertex",
+        "file": "shaders/core/projected_decal.vert"
+    },
+    "ProjectedDecalFragment": {
+        "type": "fragment",
+        "file": "shaders/core/projected_decal.frag"
     }
 }

@@ -588,16 +588,24 @@ final class _Pass implements GpuPass {
         gpu.BlendFactor.oneMinusSourceAlpha,
       ),
       GpuBlend.additive => (gpu.BlendFactor.one, gpu.BlendFactor.one),
+      GpuBlend.multiply => (
+        gpu.BlendFactor.destinationColor,
+        gpu.BlendFactor.zero,
+      ),
       GpuBlend.off => throw StateError('unreachable'),
     };
+    final multiply = blend == GpuBlend.multiply;
     native.setColorBlendEquation(
       gpu.ColorBlendEquation(
         sourceColorBlendFactor: src,
         destinationColorBlendFactor: dst,
-        sourceAlphaBlendFactor: gpu.BlendFactor.one,
-        destinationAlphaBlendFactor: blend == GpuBlend.additive
-            ? gpu.BlendFactor.one
-            : gpu.BlendFactor.oneMinusSourceAlpha,
+        sourceAlphaBlendFactor: multiply
+            ? gpu.BlendFactor.zero
+            : gpu.BlendFactor.one,
+        destinationAlphaBlendFactor: switch (blend) {
+          GpuBlend.additive || GpuBlend.multiply => gpu.BlendFactor.one,
+          _ => gpu.BlendFactor.oneMinusSourceAlpha,
+        },
       ),
     );
   }

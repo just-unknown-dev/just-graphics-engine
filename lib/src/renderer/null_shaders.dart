@@ -79,7 +79,14 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
   'ParticleVertex': {'Frame': _frame, 'Particles': _particles},
   'ParticleFragment': {'Frame': _frame, 'Particles': _particles},
   'RibbonVertex': {'Frame': _frame},
+  'ProjectedDecalVertex': {'ProjectedDecals': _projectedDecals},
+  'ProjectedDecalFragment': {'ProjectedDecals': _projectedDecals},
 };
+
+const _projectedDecals = NullUniformBlock('ProjectedDecals', 128, {
+  'view_projection': 0,
+  'inverse_view_projection': 64,
+});
 
 const _particles = NullUniformBlock('Particles', 48, {
   'camera_right': 0,

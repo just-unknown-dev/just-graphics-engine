@@ -16,13 +16,17 @@ uniform Material {
   vec4 flags;          // x: unlit, y: alpha mode (0 opaque, 1 mask, 2 blend), z: double sided,
                        // w: 0 mesh UVs, 1 world UVs, 2 layered
   vec4 uv_transform;   // offset.xy, scale.xy (KHR_texture_transform)
-  vec4 uv_rotation;    // x: rotation
+  vec4 uv_rotation;    // x: rotation; y: 1 = the colour map (layered: layer 1) holds sRGB
+                       // the GPU samples undecoded; z: the same for the emissive map;
+                       // w: for layers 2-4
   vec4 layers;         // layered: each layer's repeats per metre
 } material;
 
 uniform Bake {
   vec4 mode;           // x: 0 colour, 1 normal and roughness
 } bake;
+
+#include "shaders/core/srgb.glsl"
 
 uniform sampler2D base_color_texture;
 uniform sampler2D metallic_roughness_texture;
@@ -42,7 +46,9 @@ vec2 transformed_uv() {
 
 void main() {
   vec2 uv = transformed_uv();
-  vec4 base = texture(base_color_texture, uv) * material.base_color * v_color;
+  vec4 t = texture(base_color_texture, uv);
+  if (material.uv_rotation.y > 0.5) t.rgb = srgb_to_linear(t.rgb);
+  vec4 base = t * material.base_color * v_color;
   float alpha_mode = material.flags.y;
   // masked: as its cutoff says; blended: kept where mostly solid
   float cutoff = alpha_mode > 1.5 ? 0.5 : material.emissive.a;

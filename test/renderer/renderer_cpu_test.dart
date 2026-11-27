@@ -51,6 +51,9 @@ List<String> _draws(NullGpuDevice device) =>
 /// A [NullGpuDevice] whose passes throw on [failing] draws, and whose
 /// surfaces' frames say when they are given back unpresented.
 final class _FailingDevice implements GpuDevice {
+  @override
+  bool srgbDecode = true;
+
   _FailingDevice(this.inner);
 
   final NullGpuDevice inner;

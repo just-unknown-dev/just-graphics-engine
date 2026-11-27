@@ -17,7 +17,10 @@ in vec4 v_angles;
 uniform ProjectedDecals {
   mat4 view_projection;          // already flipped for the GPU's clip space
   mat4 inverse_view_projection;  // the same, turned back
+  vec4 options;                  // x: 1 = the texture holds sRGB the GPU samples undecoded
 } decals;
+
+#include "shaders/core/srgb.glsl"
 
 uniform sampler2D decal_texture;
 uniform sampler2D scene_depth;   // the clip z of what is drawn (r), 1e30 where nothing is
@@ -53,6 +56,7 @@ void main() {
   float depth_fade = 1.0 - smoothstep(v_facing.w, 1.0, abs(local.z) * 2.0);
   vec2 uv = mix(v_uv_rect.xy, v_uv_rect.zw, vec2(local.x + 0.5, 0.5 - local.y));
   vec4 decal = texture(decal_texture, uv);
+  if (decals.options.x > 0.5) decal.rgb = srgb_to_linear(decal.rgb);
   float alpha = decal.a * v_tint.a * facing * depth_fade;
   frag_color = vec4(mix(vec3(1.0), decal.rgb * v_tint.rgb, alpha), 1.0);
 }

@@ -143,7 +143,7 @@ extension _Impostors on Renderer3D {
           final (primitive, material, local) = parts[p];
           final uniforms = _materialUniforms[material] ??= _materialBuffer(
             lit,
-            material.data,
+            material,
           );
           final (base, baseSampler) = material.textures[0];
           final (mr, mrSampler) = material.textures[1];

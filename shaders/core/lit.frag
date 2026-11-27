@@ -18,6 +18,7 @@ in vec4 v_shadow2;
 flat in float v_fade;
 
 #include "shaders/core/lighting.glsl"
+#include "shaders/core/srgb.glsl"
 
 uniform Material {
   vec4 base_color;     // linear rgba
@@ -26,7 +27,9 @@ uniform Material {
   vec4 flags;          // x: unlit, y: alpha mode (0 opaque, 1 mask, 2 blend), z: double sided,
                        // w: 0 mesh UVs, 1 world UVs, 2 layered
   vec4 uv_transform;   // offset.xy, scale.xy (KHR_texture_transform)
-  vec4 uv_rotation;    // x: rotation
+  vec4 uv_rotation;    // x: rotation; y: 1 = the colour map (layered: layer 1) holds sRGB
+                       // the GPU samples undecoded; z: the same for the emissive map;
+                       // w: for layers 2-4
   vec4 layers;         // layered: each layer's repeats per metre
 } material;
 
@@ -93,13 +96,21 @@ void main() {
     vec4 w = max(v_color, vec4(0.0));
     float sum = w.r + w.g + w.b + w.a;
     w = sum > 1e-4 ? w / sum : vec4(1.0, 0.0, 0.0, 0.0);
-    base = (texture(base_color_texture, p * material.layers.x) * w.r +
-            texture(metallic_roughness_texture, p * material.layers.y) * w.g +
-            texture(normal_texture, p * material.layers.z) * w.b +
-            texture(occlusion_texture, p * material.layers.w) * w.a) *
-           material.base_color;
+    vec4 l0 = texture(base_color_texture, p * material.layers.x);
+    vec4 l1 = texture(metallic_roughness_texture, p * material.layers.y);
+    vec4 l2 = texture(normal_texture, p * material.layers.z);
+    vec4 l3 = texture(occlusion_texture, p * material.layers.w);
+    if (material.uv_rotation.y > 0.5) l0.rgb = srgb_to_linear(l0.rgb);
+    if (material.uv_rotation.w > 0.5) {
+      l1.rgb = srgb_to_linear(l1.rgb);
+      l2.rgb = srgb_to_linear(l2.rgb);
+      l3.rgb = srgb_to_linear(l3.rgb);
+    }
+    base = (l0 * w.r + l1 * w.g + l2 * w.b + l3 * w.a) * material.base_color;
   } else {
-    base = texture(base_color_texture, uv) * material.base_color * v_color;
+    vec4 t = texture(base_color_texture, uv);
+    if (material.uv_rotation.y > 0.5) t.rgb = srgb_to_linear(t.rgb);
+    base = t * material.base_color * v_color;
   }
   float alpha_mode = material.flags.y;
   if (alpha_mode > 0.5 && alpha_mode < 1.5 && base.a < material.emissive.a) discard;
@@ -145,7 +156,11 @@ void main() {
     color = shade(base.rgb, n, metallic, roughness, occlusion);
   }
 
-  if (!layered) color += texture(emissive_texture, uv).rgb * material.emissive.rgb;
+  if (!layered) {
+    vec3 e = texture(emissive_texture, uv).rgb;
+    if (material.uv_rotation.z > 0.5) e = srgb_to_linear(e);
+    color += e * material.emissive.rgb;
+  }
 
   float alpha = alpha_mode > 1.5 ? base.a : 1.0;
   frag_color = finish(color, alpha);

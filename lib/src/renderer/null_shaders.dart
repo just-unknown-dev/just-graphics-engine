@@ -86,9 +86,10 @@ const _impostor = NullUniformBlock('Impostor', 48, {
   'tint': 32,
 });
 
-const _projectedDecals = NullUniformBlock('ProjectedDecals', 128, {
+const _projectedDecals = NullUniformBlock('ProjectedDecals', 192, {
   'view_projection': 0,
   'inverse_view_projection': 64,
+  'options': 128,
 });
 
 const _particles = NullUniformBlock('Particles', 48, {

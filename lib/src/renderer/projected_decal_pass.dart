@@ -75,15 +75,17 @@ extension _ProjectedDecalPass on Renderer3D {
     final block = pipeline.uniformBlock('ProjectedDecals')!;
     _projectedInverse.setFrom(_gpuViewProjection);
     if (_projectedInverse.invert() == 0) return;
+    final colour = decalTextures().$1;
     final w = _writers.of(block)
       ..matrix4(block.offsetOf('view_projection')!, _gpuViewProjection)
-      ..matrix4(block.offsetOf('inverse_view_projection')!, _projectedInverse);
+      ..matrix4(block.offsetOf('inverse_view_projection')!, _projectedInverse)
+      ..vec4(block.offsetOf('options')!, _rawSrgb(colour) ? 1 : 0, 0, 0, 0);
     pass
       ..setPipeline(pipeline)
       ..setUniforms('ProjectedDecals', device.frameData(w.bytes))
       ..setTexture(
         'decal_texture',
-        decalTextures().$1,
+        colour,
         sampler: GpuSampler.linearClamp,
       )
       ..setTexture('scene_depth', sceneDepth, sampler: GpuSampler.nearestClamp)

@@ -106,12 +106,17 @@ final class FlutterGpuDevice implements GpuDevice {
   );
 
   @override
+  bool srgbDecode = true;
+
+  @override
   GpuTexture createTexture(GpuTextureDesc desc) {
     final texture = _context.createTexture(
       _storageMode(desc.storage),
       desc.width,
       desc.height,
-      format: _pixelFormat(desc.format),
+      format: _pixelFormat(
+        srgbDecode || desc.renderTarget ? desc.format : desc.format.plain,
+      ),
       sampleCount: desc.samples,
       textureType: desc.cube
           ? gpu.TextureType.textureCube

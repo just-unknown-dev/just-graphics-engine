@@ -25,6 +25,17 @@ abstract interface class GpuDevice {
   /// A texture.
   GpuTexture createTexture(GpuTextureDesc desc);
 
+  /// Whether sampling a texture made in an sRGB format
+  /// ([GpuFormat.isSrgb]) decodes it to linear, as it should. Impeller's
+  /// OpenGL ES backend (the Windows app's, through ANGLE) samples such a
+  /// texture as plain bytes, colours washed out; `Renderer3D.create` draws
+  /// one to find out and sets this. While false, a sampled texture (not a
+  /// render target) asked for in an sRGB format is made in its plain one
+  /// ([GpuFormat.plain]) — its [GpuTexture.desc] still says sRGB — and the
+  /// renderer's shaders decode it. Set it before textures are made.
+  bool get srgbDecode;
+  set srgbDecode(bool value);
+
   /// The most mip levels a [width] × [height] texture may have here. Flutter
   /// GPU allows `floor(log2(min(width, height)))`, one fewer than a full
   /// chain (flutter/flutter#186176).

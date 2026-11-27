@@ -102,6 +102,26 @@ extension _ParticlePass on Renderer3D {
         0,
       );
     final particleUniforms = device.frameData(w.bytes);
+    // the same for a texture the shader decodes itself, made when one is
+    // drawn
+    GpuBufferView? rawUniforms;
+    GpuBufferView uniformsFor(GpuTexture texture) {
+      if (!_rawSrgb(texture)) return particleUniforms;
+      return rawUniforms ??= device.frameData(
+        (_writers.of(block)
+              ..vec4(block.offsetOf('camera_right')!, v[0], v[4], v[8], 0)
+              ..vec4(block.offsetOf('camera_y')!, v[1], v[5], v[9], 0)
+              ..vec4(
+                block.offsetOf('options')!,
+                soft ? 1 : 0,
+                soft ? 1 / perMetre : 0,
+                1,
+                0,
+              ))
+            .bytes,
+      );
+    }
+
     final depth = sceneDepth ?? defaults.white;
 
     // Binds what both pipelines share once [pipeline] is set.
@@ -121,10 +141,12 @@ extension _ParticlePass on Renderer3D {
       for (final draw in scene.ribbons) {
         final vertices = draw.vertexCount - draw.vertexCount % 3;
         if (vertices < 3) continue;
+        final texture = draw.texture ?? atlas;
         pass
+          ..setUniforms('Particles', uniformsFor(texture))
           ..setTexture(
             'particle_texture',
-            draw.texture ?? atlas,
+            texture,
             sampler: GpuSampler.linearClamp,
           )
           ..setVertexBuffer(
@@ -151,10 +173,12 @@ extension _ParticlePass on Renderer3D {
     for (final draw in scene.particles) {
       final count = draw.count;
       if (count <= 0) continue;
+      final texture = draw.texture ?? atlas;
       pass
+        ..setUniforms('Particles', uniformsFor(texture))
         ..setTexture(
           'particle_texture',
-          draw.texture ?? atlas,
+          texture,
           sampler: GpuSampler.linearClamp,
         )
         ..setVertexBuffer(

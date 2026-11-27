@@ -37,8 +37,11 @@ uniform Frame {
 uniform Particles {
   vec4 camera_right;   // xyz: the camera's x axis in the world
   vec4 camera_y;       // xyz: the camera's y axis in the world
-  vec4 options;        // x: 1 = the scene's depth is bound (soft particles), y: metres per unit of clip z
+  vec4 options;        // x: 1 = the scene's depth is bound (soft particles), y: metres per unit of clip z,
+                       // z: 1 = the texture holds sRGB the GPU samples undecoded
 } particles;
+
+#include "shaders/core/srgb.glsl"
 
 uniform sampler2D particle_texture;
 uniform sampler2D scene_depth;   // the clip z of what is drawn (r), far where nothing is
@@ -60,6 +63,7 @@ void main() {
     discard;
   }
   vec4 sprite = texture(particle_texture, v_texcoord);
+  if (particles.options.z > 0.5) sprite.rgb = srgb_to_linear(sprite.rgb);
   float shape = sprite.a;
   vec3 rgb = v_color.rgb * sprite.rgb * shape;
   float alpha = v_color.a * shape;

@@ -266,9 +266,13 @@ extension _FrameUniforms on Renderer3D {
     return w.bytes;
   }
 
-  /// [m]'s `Material` block, in a buffer of its own: built once per
-  /// material and kept.
-  GpuBuffer _materialBuffer(GpuPipeline lit, Material3DData m) {
+  /// [material]'s `Material` block, in a buffer of its own: built once
+  /// per material and kept. It flags the colour maps the shader decodes
+  /// itself ([GpuDevice.srgbDecode]).
+  GpuBuffer _materialBuffer(GpuPipeline lit, GpuMaterial material) {
+    final m = material.data;
+    final maps = material.textures;
+    final rawLayers = m.layered && (_rawSrgb(maps[1].$1) || _rawSrgb(maps[2].$1) || _rawSrgb(maps[3].$1));
     final block = lit.uniformBlock('Material')!;
     final w = _writers.of(block);
     int at(String member) => block.offsetOf(member)!;
@@ -309,7 +313,13 @@ extension _FrameUniforms on Renderer3D {
         ref.scale.$1,
         ref.scale.$2,
       )
-      ..vec4(at('uv_rotation'), ref.rotation, 0, 0, 0)
+      ..vec4(
+        at('uv_rotation'),
+        ref.rotation,
+        _rawSrgb(maps[0].$1) ? 1 : 0,
+        _rawSrgb(maps[4].$1) ? 1 : 0,
+        rawLayers ? 1 : 0,
+      )
       ..vec4(
         at('layers'),
         m.layerTiling.$1,

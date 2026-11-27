@@ -63,6 +63,9 @@ final class NullGpuDevice implements GpuDevice {
   }
 
   @override
+  bool srgbDecode = true;
+
+  @override
   GpuTexture createTexture(GpuTextureDesc desc) {
     if (record) log.add('texture $desc');
     return _NullTexture(desc);

@@ -69,7 +69,8 @@ enum GpuFormat {
   /// Whether this is a depth (and stencil) format.
   bool get isDepth => this == depth24Stencil8 || this == depth32fStencil8;
 
-  /// Whether sampling decodes sRGB to linear.
+  /// Whether it holds sRGB-encoded colour, which sampling decodes to linear
+  /// where the GPU does ([GpuDevice.srgbDecode]).
   bool get isSrgb => switch (this) {
     rgba8Srgb ||
     bgra8Srgb ||
@@ -79,6 +80,19 @@ enum GpuFormat {
     astc8x8Srgb ||
     bc7Srgb => true,
     _ => false,
+  };
+
+  /// The same layout without sRGB decoding: this one for a format that
+  /// has none.
+  GpuFormat get plain => switch (this) {
+    rgba8Srgb => rgba8,
+    bgra8Srgb => bgra8,
+    etc2Rgb8Srgb => etc2Rgb8,
+    etc2Rgba8Srgb => etc2Rgba8,
+    astc4x4Srgb => astc4x4,
+    astc8x8Srgb => astc8x8,
+    bc7Srgb => bc7,
+    _ => this,
   };
 
   /// The compression family, or null for an uncompressed format.

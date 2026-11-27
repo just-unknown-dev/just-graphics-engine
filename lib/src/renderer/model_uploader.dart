@@ -87,47 +87,89 @@ final class ModelUploader {
   /// then its 1×1 default, and no image is decoded or mipped.
   bool decodeTextures = true;
 
+  /// Texture mip streaming, the renderer's: while it is on, a model
+  /// uploaded with a `reload` has its big maps uploaded small, their big
+  /// levels read again when seen.
+  TextureStreaming? streaming;
+
   /// Uploads [data]: buffers now, then each texture it uses, decoded once
   /// per image and colour space, with a full mip chain when its sampler
   /// mipmaps. The model keeps [data] without its images' pixels.
-  Future<GpuModel> upload(ModelData data) async {
+  ///
+  /// With [reload] (the model read again) and [streaming] on, a map bigger
+  /// than its start size is uploaded from that size down, its bigger
+  /// levels read through [reload] when it is seen big enough to need them.
+  Future<GpuModel> upload(
+    ModelData data, {
+    Future<ModelData?> Function()? reload,
+  }) async {
     final meshes = [
       for (final mesh in data.meshes)
         [for (final p in mesh.primitives) _primitive(p)],
     ];
-    final cache = <(int, bool), Future<GpuTexture?>>{};
-    Future<(GpuTexture, GpuSampler)> texture(
+    final stream = streaming;
+    final streams = stream != null && stream.enabled && reload != null && decodeTextures;
+    final cache = <(int, bool), Future<(GpuTexture?, StreamedTexture?)>>{};
+    Future<((GpuTexture, GpuSampler), StreamedTexture?)> texture(
       TextureRef? ref,
       GpuTexture fallback, {
       required bool srgb,
     }) async {
       if (ref == null || ref.texture >= data.textures.length) {
-        return (fallback, GpuSampler.linearRepeat);
+        return ((fallback, GpuSampler.linearRepeat), null);
       }
-      final tex = data.textures[ref.texture];
-      final gpu = await (cache[(ref.texture, srgb)] ??= _texture(
-        data,
-        tex,
-        srgb,
-      ));
-      return (gpu ?? fallback, _sampler(tex.sampler));
+      final index = ref.texture;
+      final tex = data.textures[index];
+      final (gpu, streamed) = await (cache[(index, srgb)] ??= () async {
+        final levels = await _levelsOf(data, tex, srgb);
+        if (levels == null) return (null, null);
+        final top = math.max(levels.first.width, levels.first.height);
+        if (!streams || levels.length < 2 || top <= stream.startSize) {
+          return (textureOf(levels, srgb: srgb), null);
+        }
+        var first = 0;
+        while (first < levels.length - 1 && math.max(levels[first].width, levels[first].height) > stream.startSize) {
+          first++;
+        }
+        final small = textureOf(levels.sublist(first), srgb: srgb);
+        final streamed = StreamedTexture(
+          small: small,
+          fullSize: top,
+          levels: levels.length,
+          format: srgb ? GpuFormat.rgba8Srgb : GpuFormat.rgba8,
+          load: () async {
+            final again = await reload();
+            if (again == null || index >= again.textures.length) return null;
+            return _levelsOf(again, again.textures[index], srgb);
+          },
+        );
+        stream.add(streamed);
+        return (small, streamed);
+      }());
+      return ((gpu ?? fallback, _sampler(tex.sampler)), streamed);
     }
 
     final materials = <GpuMaterial>[];
     for (final m in data.materials) {
-      materials.add(
-        GpuMaterial._(m, [
-          await texture(m.baseColorTexture, defaults.whiteSrgb, srgb: true),
-          await texture(
-            m.metallicRoughnessTexture,
-            defaults.white,
-            srgb: false,
-          ),
-          await texture(m.normalTexture, defaults.flatNormal, srgb: false),
-          await texture(m.occlusionTexture, defaults.white, srgb: false),
-          await texture(m.emissiveTexture, defaults.whiteSrgb, srgb: true),
-        ]),
-      );
+      final maps = [
+        await texture(m.baseColorTexture, defaults.whiteSrgb, srgb: true),
+        await texture(
+          m.metallicRoughnessTexture,
+          defaults.white,
+          srgb: false,
+        ),
+        await texture(m.normalTexture, defaults.flatNormal, srgb: false),
+        await texture(m.occlusionTexture, defaults.white, srgb: false),
+        await texture(m.emissiveTexture, defaults.whiteSrgb, srgb: true),
+      ];
+      final material = GpuMaterial._(m, [for (final (t, _) in maps) t]);
+      for (var slot = 0; slot < maps.length; slot++) {
+        final streamed = maps[slot].$2;
+        if (streamed == null) continue;
+        streamed.users.add((material, slot));
+        (material.streamed ??= []).add(streamed);
+      }
+      materials.add(material);
     }
     final fallback = GpuMaterial._(Material3DData.fallback, [
       (defaults.whiteSrgb, GpuSampler.linearRepeat),
@@ -265,46 +307,60 @@ final class ModelUploader {
     TextureData tex,
     bool srgb,
   ) async {
+    final levels = await _levelsOf(data, tex, srgb);
+    return levels == null ? null : textureOf(levels, srgb: srgb);
+  }
+
+  /// [tex]'s levels, largest first: a cooked model's as cooked, else its
+  /// image decoded and (when its sampler mipmaps) mipped. Null when there
+  /// is none or [decodeTextures] is off.
+  Future<List<RgbaImage>?> _levelsOf(
+    ModelData data,
+    TextureData tex,
+    bool srgb,
+  ) async {
     if (!decodeTextures) return null;
     final imageIndex = tex.image;
     if (imageIndex == null || imageIndex >= data.images.length) return null;
     final image = data.images[imageIndex];
     final mipmapped =
         tex.sampler.minFilter >= 9984 && tex.sampler.minFilter <= 9987;
-    final List<RgbaImage> levels;
     final cooked = image.levels;
     if (cooked != null && cooked.isNotEmpty) {
       // Cooked: decoded and mipped already.
-      final top = cooked.first;
-      final most = device.maxMipLevels(top.width, top.height);
-      levels = mipmapped ? cooked.take(most).toList() : [top];
-    } else {
-      if (image.bytes.isEmpty) return null;
-      final RgbaImage decoded;
-      try {
-        decoded = await decodeImage(image.bytes);
-      } on Object {
-        return null;
-      }
-      levels = mipmapped
-          ? await buildMips(
-              decoded,
-              srgb: srgb,
-              maxLevels: device.maxMipLevels(decoded.width, decoded.height),
-            )
-          : [decoded];
+      return mipmapped ? cooked.toList() : [cooked.first];
     }
-    final decoded = levels.first;
+    if (image.bytes.isEmpty) return null;
+    final RgbaImage decoded;
+    try {
+      decoded = await decodeImage(image.bytes);
+    } on Object {
+      return null;
+    }
+    return mipmapped
+        ? await buildMips(
+            decoded,
+            srgb: srgb,
+            maxLevels: device.maxMipLevels(decoded.width, decoded.height),
+          )
+        : [decoded];
+  }
+
+  /// A texture of [levels] (largest first; as many as the device allows a
+  /// texture that size), sRGB colour or ([srgb] false) data.
+  GpuTexture textureOf(List<RgbaImage> levels, {required bool srgb}) {
+    final top = levels.first;
+    final count = math.min(levels.length, device.maxMipLevels(top.width, top.height));
     final texture = device.createTexture(
       GpuTextureDesc(
-        width: decoded.width,
-        height: decoded.height,
+        width: top.width,
+        height: top.height,
         format: srgb ? GpuFormat.rgba8Srgb : GpuFormat.rgba8,
         storage: GpuStorage.host,
-        mipLevels: levels.length,
+        mipLevels: count,
       ),
     );
-    for (var level = 0; level < levels.length; level++) {
+    for (var level = 0; level < count; level++) {
       texture.upload(
         levels[level].pixels.buffer.asByteData(
           levels[level].pixels.offsetInBytes,

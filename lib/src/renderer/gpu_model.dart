@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
@@ -8,6 +9,7 @@ import '../assets/texture_decode.dart';
 import '../gpu/gpu_device.dart';
 import '../gpu/gpu_formats.dart';
 import 'skinning.dart';
+import 'texture_streaming.dart';
 
 part 'model_uploader.dart';
 
@@ -42,6 +44,34 @@ final class GpuModel {
 
   /// Its node tree, for posing it.
   late final Skeleton skeleton = Skeleton(data);
+
+  /// About how much memory it holds, in bytes: its geometry twice (the
+  /// GPU's buffers and the CPU copy [data] keeps), its levels' indices,
+  /// and its textures (4 bytes a pixel, a third more with mips) — what a
+  /// memory budget counts.
+  late final int memoryBytes = () {
+    var bytes = 0;
+    for (final mesh in data.meshes) {
+      for (final p in mesh.primitives) {
+        var geometry = p.vertices.lengthInBytes + p.indices.lengthInBytes + (p.skin?.lengthInBytes ?? 0);
+        for (final l in p.lods) {
+          geometry += l.indices.lengthInBytes;
+        }
+        bytes += geometry * 2;
+      }
+    }
+    final textures = <GpuTexture>{};
+    for (final m in [...materials, fallbackMaterial]) {
+      for (final (t, _) in m.textures) {
+        if (t.desc.width > 1 || t.desc.height > 1) textures.add(t);
+      }
+    }
+    for (final t in textures) {
+      final pixels = t.desc.width * t.desc.height * 4;
+      bytes += t.desc.mipLevels > 1 ? pixels * 4 ~/ 3 : pixels;
+    }
+    return bytes;
+  }();
 
   /// This model with its materials' values replaced by [values] (one per
   /// material, in order), sharing its buffers and textures: what a
@@ -188,6 +218,10 @@ final class GpuMaterial {
   /// Base colour, metal-rough, normal, occlusion, emissive — in that order;
   /// a missing one is a 1×1 default.
   final List<(GpuTexture, GpuSampler)> textures;
+
+  /// Its maps whose big levels stream ([TextureStreaming]); null when
+  /// none does.
+  List<StreamedTexture>? streamed;
 
   /// The sampler uniform names, in [textures] order.
   static const List<String> textureNames = [

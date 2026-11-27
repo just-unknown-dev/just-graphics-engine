@@ -14,6 +14,7 @@ import '../gpu/gpu.dart';
 import 'aabb_tree.dart';
 import 'batch_lod.dart';
 import 'gpu_model.dart';
+import 'texture_streaming.dart';
 import 'impostor.dart';
 import 'instance_batch.dart';
 import 'lighting_3d.dart';
@@ -235,7 +236,7 @@ final class _BatchUpload {
 final class Renderer3D {
   Renderer3D._(this.device, this._pipelines, this.defaults)
     : targets = RenderTargetPool(device),
-      uploader = ModelUploader(device, defaults),
+      uploader = ModelUploader(device, defaults)..streaming = TextureStreaming(),
       skinning = device.caps.floatTextures
           ? SkinningMode.texture
           : SkinningMode.uniforms,
@@ -348,6 +349,10 @@ final class Renderer3D {
 
   /// Uploads models for this renderer.
   final ModelUploader uploader;
+
+  /// Texture mip streaming: off until switched on (before models are
+  /// uploaded); see [TextureStreaming].
+  TextureStreaming get textureStreaming => uploader.streaming!;
 
   final PipelineSet _pipelines;
   final GpuBuffer _fullscreen;
@@ -699,6 +704,8 @@ final class Renderer3D {
     _viewmodelViewProjection(view);
 
     _collect(scene, view);
+    // what was seen too small read in, what was not needed dropped
+    textureStreaming.update(_lodFrame, (t, levels) => uploader.textureOf(levels, srgb: t.format.isSrgb));
     _fitShadows(scene, view);
     final joints = skinning == SkinningMode.texture
         ? _packPalettes(scene)

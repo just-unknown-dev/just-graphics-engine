@@ -22,6 +22,26 @@ extension _DrawLists on Renderer3D {
   /// Culls, keys and sorts the scene's instances: the scene's spatial
   /// index brought up to date, every model's level of detail picked, then
   /// what the view's frustum holds visited (not everything).
+  /// [instance] seen: its streamed maps told how many pixels across it
+  /// covers (its bounds' sphere, at its distance).
+  void _wantTextures(MeshInstance instance, List<StreamedTexture> streamed, Render3DView view, Vector3 eye, int frame) {
+    final b = instance.bounds;
+    final dx = b.max.x - b.min.x, dy = b.max.y - b.min.y, dz = b.max.z - b.min.z;
+    final diameter = math.sqrt(dx * dx + dy * dy + dz * dz);
+    final p = view.projection.storage;
+    double pixels;
+    if (p[11] != 0) {
+      final cx = (b.min.x + b.max.x) / 2 - eye.x, cy = (b.min.y + b.max.y) / 2 - eye.y, cz = (b.min.z + b.max.z) / 2 - eye.z;
+      final distance = math.max(math.sqrt(cx * cx + cy * cy + cz * cz) - diameter / 2, 0.05);
+      pixels = diameter / distance * p[5].abs() * view.height / 2;
+    } else {
+      pixels = diameter * p[5].abs() * view.height / 2;
+    }
+    for (final t in streamed) {
+      t.want(pixels, frame);
+    }
+  }
+
   void _collect(Render3DScene scene, Render3DView view) {
     _opaque.clear();
     _transparent.clear();
@@ -99,6 +119,8 @@ extension _DrawLists on Renderer3D {
           ..lodFade = group.drawnFade;
       }
       if (hidden) instance.lodMaterial = _hiddenMaterial;
+      final streamed = instance.material.streamed;
+      if (streamed != null) _wantTextures(instance, streamed, view, eye, frame);
       // fading with its HLOD cluster's proxy
       if (instance.hlodFrame == frame) {
         if (instance.hlodFade != 0) instance.lodFade = instance.hlodFade;

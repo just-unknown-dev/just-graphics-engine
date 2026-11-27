@@ -12,6 +12,7 @@ export 'batch_lod.dart' hide LodPick;
 export 'dynamic_resolution.dart';
 export 'gpu_environment_map.dart';
 export 'gpu_model.dart';
+export 'texture_streaming.dart';
 export 'hlod.dart';
 export 'impostor.dart';
 export 'instance_batch.dart';

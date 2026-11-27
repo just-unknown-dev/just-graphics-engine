@@ -6,6 +6,8 @@
 /// vertex layouts) and the parts of `renderer_3d.dart`.
 library;
 
+export 'aabb_tree.dart';
+export 'occlusion.dart';
 export 'batch_lod.dart' hide LodPick;
 export 'dynamic_resolution.dart';
 export 'gpu_environment_map.dart';

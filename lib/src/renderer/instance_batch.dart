@@ -58,6 +58,22 @@ final class InstanceBatch {
   /// Every instance's bounds together, in the world.
   final Aabb3 bounds = Aabb3();
 
+  /// Which spatial index it is in (the renderer's), or null.
+  @internal
+  Object? indexOwner;
+
+  /// Its proxy in that index.
+  @internal
+  int indexProxy = -1;
+
+  /// The bounds revision it was placed in the index at.
+  @internal
+  int indexRevision = -1;
+
+  /// The frame its scene's index last found it in the scene.
+  @internal
+  int indexStamp = -1;
+
   Float32List _data = Float32List(0);
   int _count = 0;
   int _revision = 0;

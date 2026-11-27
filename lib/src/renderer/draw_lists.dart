@@ -19,7 +19,9 @@ extension _DrawLists on Renderer3D {
       (InstanceBatch.isMirrored(instance.world) ? 2 : 0) |
       (masked ? 4 : 0);
 
-  /// Culls, keys and sorts the scene's instances.
+  /// Culls, keys and sorts the scene's instances: the scene's spatial
+  /// index brought up to date, every model's level of detail picked, then
+  /// what the view's frustum holds visited (not everything).
   void _collect(Render3DScene scene, Render3DView view) {
     _opaque.clear();
     _transparent.clear();
@@ -28,38 +30,58 @@ extension _DrawLists on Renderer3D {
     _materialIds.clear();
     _primitiveIds.clear();
     final eye = view.cameraPosition;
-    _pickLods(scene, view);
-    final debugMaterials = lod.debugView ? lodDebugMaterials : null;
-    for (final instance in scene.instances) {
-      instance
-        ..lodDrawn = null
-        ..lodFade = 0
-        ..lodMaterial = null;
-      if (!instance.visible || instance.shadowOnly) continue;
-      final bounds = instance.bounds;
-      final viewmodel = instance.layer == MeshLayer.viewmodel;
-      // A model's level of detail: culled whole, a part dropped, or the
-      // level to draw (and, fading, the level going too).
-      final group = viewmodel ? null : instance.lod;
-      if (group != null) {
-        if (group.countedFrame != _lodFrame) {
-          group.countedFrame = _lodFrame;
-          if (group.culled) {
-            stats.lodCulled++;
-          } else {
-            stats.lodLevels[math.min(group.level, stats.lodLevels.length - 1)]++;
-            if (group.fading || group.fadingAway) stats.lodFading++;
-          }
+    final frame = ++_lodFrame;
+    final index = _indexOf(scene);
+    _frameGroups.clear();
+    _frameViewmodels.clear();
+    final drawable = _syncInstances(scene, index, frame, _frameGroups, _frameViewmodels);
+    _syncBatches(scene, index, frame);
+    // Every model's level (in view or not: its shadow may be), counted.
+    final time = _lodClock.elapsedMicroseconds / 1e6;
+    for (final group in _frameGroups) {
+      group.pick(view, frame, eye, view.projection, time, lod);
+      group.countedFrame = frame;
+      if (group.culled) {
+        stats.lodCulled++;
+      } else {
+        stats.lodLevels[math.min(group.level, stats.lodLevels.length - 1)]++;
+        if (group.fading || group.fadingAway) stats.lodFading++;
+      }
+    }
+    // What the frustum holds, not culled whole with its model.
+    _inView.clear();
+    _hiddenOccluders.clear();
+    var inFrustum = 0;
+    index.instances.queryFrustum(_frustum, (instance, _, inside) {
+      if (!instance.visible) {
+        // drawn by a batch, but blocking with its own shape
+        if (instance.occludesWhileHidden &&
+            instance.occluder != null &&
+            (inside || _frustum.intersectsAabb(instance.bounds))) {
+          _hiddenOccluders.add(instance);
         }
-        if (group.culled) continue;
+        return;
       }
-      // Hands are held in view: their own lens decides what of them shows.
-      if (!viewmodel && !_frustum.intersectsAabb(bounds)) {
-        stats.culled++;
-        continue;
-      }
+      if (instance.shadowOnly) return;
+      if (!inside && !_frustum.intersectsAabb(instance.bounds)) return;
+      inFrustum++;
+      final group = instance.lod;
+      if (group != null && group.culled) return;
+      _inView.add(instance);
+    });
+    stats.culled += drawable - inFrustum;
+    // What lies behind the biggest of it.
+    _occlude(view, frame);
+    final showHidden = occlusionSettings.showHidden;
+    final debugMaterials = lod.debugView ? lodDebugMaterials : null;
+    for (final instance in _inView) {
+      final hidden = instance.hiddenFrame == frame;
+      if (hidden && !showHidden) continue;
+      // A model's level of detail: a part dropped, or the level to draw
+      // (and, fading, the level going too).
+      final group = instance.lod;
       if (group != null) {
-        group.seenFrame = _lodFrame;
+        group.seenFrame = frame;
         if (debugMaterials != null && debugMaterials.isNotEmpty) {
           instance.lodMaterial = debugMaterials[math.min(group.level, debugMaterials.length - 1)];
         }
@@ -73,7 +95,12 @@ extension _DrawLists on Renderer3D {
           ..lodDrawn = drawn
           ..lodFade = group.drawnFade;
       }
-      _addDraw(instance, eye, viewmodel: viewmodel);
+      if (hidden) instance.lodMaterial = _hiddenMaterial;
+      _addDraw(instance, eye, viewmodel: false);
+    }
+    // Hands are held in view: their own lens decides what of them shows.
+    for (final instance in _frameViewmodels) {
+      _addDraw(instance, eye, viewmodel: true);
     }
     // Decals in the order given: a later one lies over an earlier.
     _decals.clear();
@@ -84,8 +111,24 @@ extension _DrawLists on Renderer3D {
         continue;
       }
       _decals.add((0, 0, decal));
-      stats.decals++;
     }
+    if (_occluding && _decals.isNotEmpty) {
+      // decals behind what hides them: one test for all
+      _ensureOcclusionBoxes(_decals.length);
+      for (var i = 0; i < _decals.length; i++) {
+        _putBox(i, _decals[i].$3.bounds);
+      }
+      final hidden = occlusion!.testBoxes(_occlusionBoxes, _decals.length, _occlusionSeen);
+      if (hidden > 0) {
+        var kept = 0;
+        for (var i = 0; i < _decals.length; i++) {
+          if (_occlusionSeen[i] == 1) _decals[kept++] = _decals[i];
+        }
+        _decals.length = kept;
+        stats.occluded += hidden;
+      }
+    }
+    stats.decals += _decals.length;
     _opaque.sort((a, b) => a.$1.compareTo(b.$1));
     _viewmodelOpaque.sort((a, b) => a.$1.compareTo(b.$1));
     // Back to front by the exact distance (a bucket would put two panes a
@@ -132,23 +175,6 @@ extension _DrawLists on Renderer3D {
         distance2,
         instance,
       ));
-    }
-  }
-
-  /// Picks every model's level of detail for this frame and [view], from
-  /// the bounds of all its instances (in view or not: its shadow may be).
-  void _pickLods(Render3DScene scene, Render3DView view) {
-    final frame = ++_lodFrame;
-    final time = _lodClock.elapsedMicroseconds / 1e6;
-    for (final instance in scene.instances) {
-      final group = instance.lod;
-      if (group != null && instance.visible) group.include(instance.bounds, frame);
-    }
-    for (final instance in scene.instances) {
-      final group = instance.lod;
-      if (group != null && instance.visible) {
-        group.pick(view, frame, view.cameraPosition, view.projection, time, lod);
-      }
     }
   }
 

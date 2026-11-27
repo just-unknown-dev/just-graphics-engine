@@ -5,6 +5,7 @@ import 'gpu_model.dart';
 import 'instance_batch.dart';
 import 'lighting_3d.dart';
 import 'lod_group.dart';
+import 'occlusion.dart';
 import 'overlay_draw.dart';
 import 'particle_draw.dart';
 import 'posed_model.dart';
@@ -46,7 +47,7 @@ final class MeshInstance {
   set primitive(GpuPrimitive value) {
     if (identical(value, _primitive)) return;
     _primitive = value;
-    _boundsStale = true;
+    _stale();
   }
 
   GpuPrimitive _primitive;
@@ -78,8 +79,15 @@ final class MeshInstance {
   SkinPalette? skin;
 
   /// Its bounds in its own space when they are not its primitive's (a
-  /// posed skin's reach); null uses the primitive's.
-  Aabb3? localBounds;
+  /// posed skin's reach); null uses the primitive's. Changed in place:
+  /// [markMoved].
+  Aabb3? get localBounds => _localBounds;
+  set localBounds(Aabb3? value) {
+    _localBounds = value;
+    _stale();
+  }
+
+  Aabb3? _localBounds;
 
   /// The model it is part of, for levels of detail: the instances of one
   /// group switch level together, and are culled together. Null: drawn as
@@ -109,22 +117,77 @@ final class MeshInstance {
   @internal
   GpuPrimitive? lodShadow;
 
+  /// Its shape as an occluder — what hides what lies behind it, when it is
+  /// big enough on screen (`Renderer3D.occlusion`); null: it hides nothing.
+  /// The engine gives an opaque shape its own triangles.
+  OccluderMesh? occluder;
+
+  /// Where [occluder] is placed; null: [world].
+  Matrix4? occluderWorld;
+
+  /// Whether [occluder]'s back faces are skipped (a closed or one-sided
+  /// shape; false for a double-sided one).
+  bool occluderCullBack = true;
+
+  /// Whether occlusion culling may hide it.
+  bool occludable = true;
+
+  /// Whether its [occluder] blocks the view while it is not [visible]
+  /// itself: a shape a static batch draws, which blocks with its own few
+  /// triangles rather than the batch's many.
+  bool occludesWhileHidden = false;
+
+  /// Its box's place in this frame's occlusion test (its group's for a
+  /// model), or -1.
+  @internal
+  int occlusionSlot = -1;
+
+  /// The frame it was last found hidden behind occluders.
+  @internal
+  int hiddenFrame = -1;
+
   final Aabb3 _bounds = Aabb3();
   bool _boundsStale = true;
+
+  /// Bumped whenever its [bounds] may have changed: what the renderer's
+  /// spatial index watches.
+  @internal
+  int boundsRevision = 0;
+
+  /// Which spatial index it is in (the renderer's), or null.
+  @internal
+  Object? indexOwner;
+
+  /// Its proxy in that index.
+  @internal
+  int indexProxy = -1;
+
+  /// The bounds revision it was placed in the index at.
+  @internal
+  int indexRevision = -1;
+
+  /// The frame its scene's index last found it in the scene.
+  @internal
+  int indexStamp = -1;
+
+  void _stale() {
+    _boundsStale = true;
+    boundsRevision++;
+  }
 
   /// Moves the instance.
   void setWorld(Matrix4 m) {
     world.setFrom(m);
-    _boundsStale = true;
+    _stale();
   }
 
-  /// [world] was changed in place: recompute bounds.
-  void markMoved() => _boundsStale = true;
+  /// [world] (or [localBounds]) was changed in place: recompute bounds.
+  void markMoved() => _stale();
 
   /// World-space bounds.
   Aabb3 get bounds {
     if (_boundsStale) {
-      (localBounds ?? primitive.bounds).transformInto(world, _bounds);
+      (_localBounds ?? primitive.bounds).transformInto(world, _bounds);
       _boundsStale = false;
     }
     return _bounds;

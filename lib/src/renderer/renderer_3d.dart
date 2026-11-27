@@ -11,12 +11,14 @@ import '../assets/model_data.dart';
 import '../assets/decal_atlas.dart';
 import '../assets/particle_atlas.dart';
 import '../gpu/gpu.dart';
+import 'aabb_tree.dart';
 import 'batch_lod.dart';
 import 'gpu_model.dart';
 import 'impostor.dart';
 import 'instance_batch.dart';
 import 'lighting_3d.dart';
 import 'lod_group.dart';
+import 'occlusion.dart';
 import 'overlay_draw.dart';
 import 'particle_draw.dart';
 import 'projected_decal.dart';
@@ -32,6 +34,8 @@ part 'editor_lines.dart';
 part 'frame_uniforms.dart';
 part 'impostor_bake.dart';
 part 'joint_palettes.dart';
+part 'occlusion_pass.dart';
+part 'scene_index.dart';
 part 'particle_pass.dart';
 part 'post_process_3d.dart';
 part 'projected_decal_pass.dart';
@@ -133,6 +137,25 @@ final class Render3DStats {
   /// Copies drawn as impostors.
   int impostors = 0;
 
+  /// Occluders drawn into the occlusion image.
+  int occluders = 0;
+
+  /// Their triangles.
+  int occluderTriangles = 0;
+
+  /// What occlusion hid: instances, batches' copies and decals.
+  int occluded = 0;
+
+  /// Microseconds occlusion took on the CPU (drawing and testing).
+  int occlusionMicros = 0;
+
+  /// ... of which drawing its occluders (the culler's own work).
+  int occluderMicros = 0;
+
+  /// Copies found hidden but drawn anyway: too few of their batch to be
+  /// worth drawing it a copy at a time.
+  int occludedNotSplit = 0;
+
   /// Parts of models left out at a coarse level ([GpuPrimitive.atLevel]
   /// null).
   int lodPartsDropped = 0;
@@ -155,7 +178,8 @@ final class Render3DStats {
       '$ribbonTriangles, depth draws $depthDrawCalls, decals $decals, '
       'projected decals $projectedDecals, lod ${lodLevels.join('/')} culled '
       '$lodCulled fading $lodFading dropped $lodPartsDropped shadows dropped '
-      '$lodShadowsDropped, batches split $lodBatchesSplit, impostors $impostors)';
+      '$lodShadowsDropped, batches split $lodBatchesSplit, impostors $impostors, '
+      'occluders $occluders ($occluderTriangles triangles) hid $occluded in $occlusionMicros µs, $occluderMicros drawing)';
 }
 
 /// One draw of a frame's lists: its sort key, its squared distance from
@@ -342,6 +366,22 @@ final class Renderer3D {
   int _batchDrawsUsed = 0;
   // Batches with levels of detail, split a copy at a time this frame.
   final Expando<_BatchSplit> _batchSplits = Expando('batch levels');
+  // Each scene's spatial index, and this frame's model groups, viewmodel
+  // instances and instances in view.
+  final Expando<_SceneIndex> _sceneIndices = Expando('scene index');
+  final List<LodGroup> _frameGroups = [];
+  final List<MeshInstance> _frameViewmodels = [];
+  final List<MeshInstance> _inView = [];
+  // Hidden instances in view that still block (shapes a batch draws).
+  final List<MeshInstance> _hiddenOccluders = [];
+  // Occlusion: this frame's occluders by size, the boxes tested and their
+  // answers, a batch's copies' answers, what hidden things are drawn with.
+  final List<(double, double, MeshInstance)> _occluderPicks = [];
+  final List<InstanceBatch> _batchCandidates = [];
+  Float32List _occlusionBoxes = Float32List(6 * 256);
+  Uint8List _occlusionSeen = Uint8List(256);
+  Uint8List _copiesVisible = Uint8List(256);
+  GpuMaterial? _hiddenTint;
   final LodPick _pickNear = LodPick(), _pickFar = LodPick();
   // Streamed batches' instances in this frame's memory, copied once each.
   final Map<InstanceBatch, GpuBufferView> _streamedViews = Map.identity();
@@ -402,6 +442,14 @@ final class Renderer3D {
   /// against flicker, cross-fades, culling and shadows by size, and the
   /// debug view.
   final LodSettings3D lod = LodSettings3D();
+
+  /// Occlusion culling: what hides what lies behind big blockers, each
+  /// frame on the CPU (just_occlusion's `NativeOcclusionCuller`); null:
+  /// none. Shadows are not touched.
+  OcclusionCuller? occlusion;
+
+  /// What occlusion culling draws as occluders, and what it hides.
+  final OcclusionSettings3D occlusionSettings = OcclusionSettings3D();
 
   /// How impostors asked for without settings of their own are made: how
   /// many pictures and how big ([ImpostorSettings.phone] on a phone).
@@ -862,6 +910,12 @@ final class Renderer3D {
       ..lodShadowsDropped = 0
       ..lodBatchesSplit = 0
       ..impostors = 0
+      ..occluders = 0
+      ..occluderTriangles = 0
+      ..occluded = 0
+      ..occlusionMicros = 0
+      ..occluderMicros = 0
+      ..occludedNotSplit = 0
       ..lodLevels.fillRange(0, stats.lodLevels.length, 0);
   }
 }

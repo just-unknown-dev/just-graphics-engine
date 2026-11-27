@@ -39,30 +39,28 @@ extension _ShadowPass on Renderer3D {
     for (final list in _batchCasters) {
       list.clear();
     }
+    final index = _indexOf(scene);
     for (var c = 0; c < _cascades; c++) {
-      _collectCasters(scene, _shadowFits[c], _casters[c]);
-      _collectBatchCasters(scene, view, _shadowFits[c], _batchCasters[c]);
+      _collectCasters(index, _shadowFits[c], _casters[c]);
+      _collectBatchCasters(scene, index, view, _shadowFits[c], _batchCasters[c]);
     }
   }
 
   /// The instances casting into [fit]'s shadow map, into [casters]:
-  /// visible casters inside the sun's box, by pipeline, then (masked
-  /// casters) material, then mesh, so each run is one draw.
+  /// visible casters inside the sun's box (what the scene's index finds
+  /// there), by pipeline, then (masked casters) material, then mesh, so
+  /// each run is one draw.
   void _collectCasters(
-    Render3DScene scene,
+    _SceneIndex index,
     ShadowFit fit,
     List<_Draw> casters,
   ) {
-    for (final instance in scene.instances) {
-      // Hands drawn through their own lens would cast from where the
-      // world's lens never puts them.
-      if (!instance.visible ||
-          !instance.castShadows ||
-          instance.layer == MeshLayer.viewmodel) {
-        continue;
-      }
+    // Hands drawn through their own lens would cast from where the world's
+    // lens never puts them: they are not in the index.
+    index.instances.queryFrustum(fit.frustum, (instance, _, inside) {
+      if (!instance.visible || !instance.castShadows) return;
       final alpha = instance.material.data.alphaMode;
-      if (alpha == AlphaMode.blend) continue;
+      if (alpha == AlphaMode.blend) return;
       // A model's shadow: none when it is culled, far or small; else drawn
       // a level coarser than the model is.
       final group = instance.lod;
@@ -72,11 +70,11 @@ extension _ShadowPass on Renderer3D {
         caster = level < 0 ? null : instance.primitive.atLevel(level);
         if (caster == null) {
           stats.lodShadowsDropped++;
-          continue;
+          return;
         }
       }
       instance.lodShadow = identical(caster, instance.primitive) ? null : caster;
-      if (!fit.frustum.intersectsAabb(instance.bounds)) continue;
+      if (!inside && !fit.frustum.intersectsAabb(instance.bounds)) return;
       final masked = alpha == AlphaMode.mask;
       casters.add((
         SortKey.opaque(
@@ -89,7 +87,7 @@ extension _ShadowPass on Renderer3D {
         0.0,
         instance,
       ));
-    }
+    });
     casters.sort((a, b) => a.$1.compareTo(b.$1));
     stats.shadowCasters += casters.length;
   }

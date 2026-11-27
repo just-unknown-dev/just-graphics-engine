@@ -155,24 +155,57 @@ extension _BatchDraws on Renderer3D {
     _impostorDraws.clear();
     _streamedViews.clear();
     _batchDrawsUsed = 0;
-    void plain(InstanceBatch batch) {
+    final occluding = _occluding;
+    void plain(InstanceBatch batch, {bool hidden = false}) {
       if (!batch.visible || batch.count == 0) return;
       if (!_frustum.intersectsAabb(batch.bounds) ||
           !_withinReach(batch, view)) {
         stats.culled += batch.count;
         return;
       }
+      if (hidden) {
+        stats.occluded += batch.count;
+        return;
+      }
       _batches.add(_batchDraw(batch, batch.primitive, batch.material));
     }
 
-    for (final batch in scene.batches) {
+    // What the scene's index finds in the frustum (the index is brought up
+    // to date by _collect), and which of it lies behind what hides it: one
+    // test for all.
+    final index = _indexOf(scene);
+    var seen = 0;
+    _batchCandidates.clear();
+    index.batches.queryFrustum(_frustum, (batch, _, _) {
+      seen += batch.count;
+      if (batch.visible && batch.count > 0) _batchCandidates.add(batch);
+    });
+    final tested = occluding && _batchCandidates.isNotEmpty;
+    if (tested) {
+      final clock = Stopwatch()..start();
+      _ensureOcclusionBoxes(_batchCandidates.length);
+      for (var i = 0; i < _batchCandidates.length; i++) {
+        _putBox(i, _batchCandidates[i].bounds);
+      }
+      occlusion!.testBoxes(_occlusionBoxes, _batchCandidates.length, _occlusionSeen);
+      stats.occlusionMicros += clock.elapsedMicroseconds;
+    }
+    for (var i = 0; i < _batchCandidates.length; i++) {
+      final batch = _batchCandidates[i];
+      final hidden = tested && _occlusionSeen[i] == 0;
       if (batch.lod == null) {
-        plain(batch);
+        plain(batch, hidden: hidden);
       } else {
-        _collectLodBatch(batch, view);
+        _collectLodBatch(batch, view, wholeHidden: hidden);
       }
     }
-    scene.particleMeshes.forEach(plain);
+    for (final batch in index.indexedBatches) {
+      if (batch.visible) stats.culled += batch.count;
+    }
+    stats.culled -= seen;
+    for (final batch in scene.particleMeshes) {
+      plain(batch);
+    }
     _batches.sort((a, b) {
       final m = _materialId(a.material).compareTo(_materialId(b.material));
       return m != 0
@@ -194,7 +227,7 @@ extension _BatchDraws on Renderer3D {
 
   /// [batch] (with levels of detail) seen from [view]: drawn whole at one
   /// level when all its copies are at that one, else a copy at a time.
-  void _collectLodBatch(InstanceBatch batch, Render3DView view) {
+  void _collectLodBatch(InstanceBatch batch, Render3DView view, {bool wholeHidden = false}) {
     final bl = batch.lod!;
     final split = _batchSplits[batch] ??= _BatchSplit();
     split.frame = -1;
@@ -215,11 +248,34 @@ extension _BatchDraws on Renderer3D {
       stats.culled += batch.count;
       return;
     }
+    // Behind what hides it, whole: drawn not at all (its shadow still is,
+    // with the casters); else which of its copies may be seen, a test each.
+    final occluding = _occluding;
+    var copiesTested = false, copiesHidden = 0;
+    if (occluding && !wholeHidden && batch.count > 1) {
+      if (_copiesVisible.length < batch.count) {
+        _copiesVisible = Uint8List(math.max(batch.count, _copiesVisible.length * 2));
+      }
+      copiesHidden = _copiesSeen(batch, _copiesVisible);
+      // a few hidden: not worth copying the rest a copy at a time (the GPU
+      // draws a few hidden copies for less than the CPU copies the others)
+      if (copiesHidden * 4 < batch.count) {
+        stats.occludedNotSplit += copiesHidden;
+        copiesHidden = 0;
+      } else {
+        copiesTested = true;
+      }
+    }
     if (_pickNear.levelB < 0 &&
         _pickFar.levelB < 0 &&
         _pickNear.fadeA == 0 &&
         _pickFar.fadeA == 0 &&
-        _pickNear.levelA == _pickFar.levelA) {
+        _pickNear.levelA == _pickFar.levelA &&
+        copiesHidden == 0) {
+      if (wholeHidden) {
+        stats.occluded += batch.count;
+        return;
+      }
       _addLevelDraw(batch, bl, _pickNear.levelA, null, batch.count);
       return;
     }
@@ -242,7 +298,9 @@ extension _BatchDraws on Renderer3D {
         stats.culled++;
         continue;
       }
-      if (_inFrustum(x, y, z, r)) {
+      final seen = !wholeHidden && (!copiesTested || _copiesVisible[i] == 1);
+      if (!seen) stats.occluded++;
+      if (seen && _inFrustum(x, y, z, r)) {
         if (_drawsLevel(batch, bl, pick.levelA)) {
           split.add(pick.levelA, data, i, pick.fadeA);
         }
@@ -250,7 +308,7 @@ extension _BatchDraws on Renderer3D {
           split.add(pick.levelB, data, i, pick.fadeB);
         }
         if (pick.fadeA != 0) stats.lodFading++;
-      } else {
+      } else if (seen) {
         stats.culled++;
       }
       if (shadowsWanted && s >= lod.shadowScreenSize) {
@@ -317,6 +375,7 @@ extension _BatchDraws on Renderer3D {
   /// view (or whole, at the nearest copy's shadow level, when not split).
   void _collectBatchCasters(
     Render3DScene scene,
+    _SceneIndex index,
     Render3DView view,
     ShadowFit fit,
     List<_BatchDraw> casters,
@@ -329,16 +388,16 @@ extension _BatchDraws on Renderer3D {
       stats.shadowCasters += batch.count;
     }
 
-    for (final batch in scene.batches) {
+    index.batches.queryFrustum(fit.frustum, (batch, _, _) {
       final bl = batch.lod;
       if (bl == null) {
         plain(batch);
-        continue;
+        return;
       }
-      if (!batch.visible || !batch.castShadows || batch.count == 0) continue;
-      if (bl.impostorBatch) continue;
-      if (!_withinReach(batch, view)) continue;
-      if (!fit.frustum.intersectsAabb(batch.bounds)) continue;
+      if (!batch.visible || !batch.castShadows || batch.count == 0) return;
+      if (bl.impostorBatch) return;
+      if (!_withinReach(batch, view)) return;
+      if (!fit.frustum.intersectsAabb(batch.bounds)) return;
       final split = _batchSplits[batch];
       if (split != null && split.frame == _lodFrame) {
         for (var level = 0; level < split.shadowCounts.length; level++) {
@@ -354,7 +413,7 @@ extension _BatchDraws on Renderer3D {
           casters.add(draw);
           stats.shadowCasters += count;
         }
-        continue;
+        return;
       }
       // Not split: drawn whole, at its nearest copy's shadow level.
       final (near, _) = _distanceRange(batch.bounds, view.cameraPosition);
@@ -362,19 +421,19 @@ extension _BatchDraws on Renderer3D {
       final s = _copySize(view, rMax, near);
       if (s < lod.shadowScreenSize) {
         stats.lodShadowsDropped++;
-        continue;
+        return;
       }
       bl.classify(s, near, batch.maxDistance, lod, _pickNear);
-      if (_pickNear.levelA < 0) continue;
+      if (_pickNear.levelA < 0) return;
       final at = bl.shadowLevel(math.min(_pickNear.levelA, lod.maxLevel));
       final primitive = at < 0 ? null : batch.primitive.atLevel(at);
       if (primitive == null) {
         stats.lodShadowsDropped++;
-        continue;
+        return;
       }
       casters.add(_batchDraw(batch, primitive, batch.material));
       stats.shadowCasters += batch.count;
-    }
+    });
     scene.particleMeshes.forEach(plain);
   }
 

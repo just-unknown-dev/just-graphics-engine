@@ -125,6 +125,22 @@ final class LodGroup {
   @internal
   int countedFrame = -1;
 
+  /// The frame the renderer last listed it in (to pick once).
+  @internal
+  int listedFrame = -1;
+
+  /// The frame its bounds were last tested for occlusion.
+  @internal
+  int occlusionFrame = -1;
+
+  /// Where in that frame's test.
+  @internal
+  int occlusionSlot = -1;
+
+  /// All its instances' bounds together this frame.
+  @internal
+  Aabb3 get unionBounds => _bounds;
+
   final Aabb3 _bounds = Aabb3();
   // Whether it is beyond its cull size or draw distance (the margin
   // against flicker keeps it so); [presence] follows.

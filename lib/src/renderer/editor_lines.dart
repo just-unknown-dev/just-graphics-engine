@@ -12,12 +12,12 @@ extension _EditorLines on Renderer3D {
     for (final (_, _, instance) in _transparent) {
       _drawInstanceEdges(pass, instance, joints);
     }
-    for (final batch in _batches) {
+    for (final draw in _batches) {
       _drawEdges(
         pass,
-        batch.primitive,
-        _batchBuffer(batch),
-        batch.count,
+        draw.primitive,
+        _drawBuffer(draw),
+        draw.count,
         wireColor,
         xray: true,
       );

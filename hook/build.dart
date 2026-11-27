@@ -14,5 +14,7 @@ void main(List<String> args) async {
       // EGL, WebGL2 later): skinning reads joint palettes with texelFetch.
       glesLanguageVersion: 300,
     );
+    // Included by the lit fragment shaders: an edit to it builds them again.
+    output.dependencies.add(input.packageRoot.resolve('shaders/core/lighting.glsl'));
   });
 }

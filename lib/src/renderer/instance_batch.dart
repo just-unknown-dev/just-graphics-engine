@@ -1,7 +1,10 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
+import 'package:meta/meta.dart' show internal;
 
+import 'batch_lod.dart';
 import 'gpu_model.dart';
 
 /// Floats per instance in a batch's buffer: a model matrix, then a normal
@@ -42,6 +45,16 @@ final class InstanceBatch {
   /// metres: small things far away (the grass of the next field).
   double maxDistance = double.infinity;
 
+  /// Each instance at its own level of detail (and fading out before
+  /// [maxDistance]); null: all at the primitive's own, popping out at
+  /// [maxDistance]. Set before [setInstances].
+  BatchLod? lod;
+
+  /// What one instance takes up, in its own space; null: [primitive]'s
+  /// bounds. An impostor's batch (whose primitive is not what it draws)
+  /// gives its model's.
+  Aabb3? localBounds;
+
   /// Every instance's bounds together, in the world.
   final Aabb3 bounds = Aabb3();
 
@@ -49,6 +62,20 @@ final class InstanceBatch {
   int _count = 0;
   int _revision = 0;
   bool _mirrored = false;
+
+  // With a [lod]: each instance's bounding sphere in the world (x, y, z,
+  // radius), and the smallest and largest radius.
+  Float32List _spheres = Float32List(0);
+  double _minRadius = 0, _maxRadius = 0;
+
+  /// Each instance's bounding sphere in the world, four floats each (x, y,
+  /// z, radius), with a [lod].
+  @internal
+  Float32List get spheres => _spheres;
+
+  /// The smallest and the largest instance's sphere, with a [lod].
+  @internal
+  (double, double) get radiusRange => (_minRadius, _maxRadius);
 
   /// Instances held.
   int get count => _count;
@@ -103,12 +130,42 @@ final class InstanceBatch {
     bounds.setEmpty();
     for (var i = 0; i < worlds.length; i++) {
       writeInstance(_data, i * kBatchInstanceFloats, worlds[i]);
-      primitive.bounds.transformInto(worlds[i], _one);
+      (localBounds ?? primitive.bounds).transformInto(worlds[i], _one);
       bounds.addBox(_one);
     }
     _count = worlds.length;
     _mirrored = worlds.isNotEmpty && isMirrored(worlds.first);
     _revision++;
+    final lod = this.lod;
+    if (lod != null) _placeSpheres(worlds, lod);
+  }
+
+  void _placeSpheres(List<Matrix4> worlds, BatchLod lod) {
+    if (_spheres.length < worlds.length * 4) {
+      _spheres = Float32List(worlds.length * 4);
+    }
+    _minRadius = double.infinity;
+    _maxRadius = 0;
+    final c = lod.centre;
+    for (var i = 0; i < worlds.length; i++) {
+      final s = worlds[i].storage;
+      final x = s[0] * c.x + s[4] * c.y + s[8] * c.z + s[12];
+      final y = s[1] * c.x + s[5] * c.y + s[9] * c.z + s[13];
+      final z = s[2] * c.x + s[6] * c.y + s[10] * c.z + s[14];
+      // the sphere grows with the largest of the instance's scales
+      final sx = s[0] * s[0] + s[1] * s[1] + s[2] * s[2];
+      final sy = s[4] * s[4] + s[5] * s[5] + s[6] * s[6];
+      final sz = s[8] * s[8] + s[9] * s[9] + s[10] * s[10];
+      final r = lod.radius * math.sqrt(math.max(sx, math.max(sy, sz)));
+      _spheres
+        ..[i * 4] = x
+        ..[i * 4 + 1] = y
+        ..[i * 4 + 2] = z
+        ..[i * 4 + 3] = r;
+      if (r < _minRadius) _minRadius = r;
+      if (r > _maxRadius) _maxRadius = r;
+    }
+    if (worlds.isEmpty) _minRadius = 0;
   }
 
   /// Whether [m] mirrors what it places: the determinant of its upper 3×3

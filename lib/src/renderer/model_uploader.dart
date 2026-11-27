@@ -208,31 +208,55 @@ final class ModelUploader {
       indexBytes = Uint32List.fromList(p.indices).buffer.asByteData();
     }
     final edges = keepEdges ? GpuPrimitive.edgesOf(p.indices) : null;
-    return GpuPrimitive._(
-      device.createBuffer(
-        p.vertices.buffer.asByteData(
-          p.vertices.offsetInBytes,
-          p.vertices.lengthInBytes,
-        ),
+    final vertices = device.createBuffer(
+      p.vertices.buffer.asByteData(
+        p.vertices.offsetInBytes,
+        p.vertices.lengthInBytes,
       ),
+    );
+    final skin = p.skin == null
+        ? null
+        : device.createBuffer(
+            p.skin!.buffer.asByteData(
+              p.skin!.offsetInBytes,
+              p.skin!.lengthInBytes,
+            ),
+          );
+    final type = small ? GpuIndexType.uint16 : GpuIndexType.uint32;
+    // Each level of detail: the same vertices (and skin), indices of its own.
+    final lods = [
+      for (final l in p.lods)
+        l.isEmpty
+            ? null
+            : GpuPrimitive._(
+                vertices,
+                device.createBuffer(
+                  small
+                      ? Uint16List.fromList(l.indices).buffer.asByteData()
+                      : Uint32List.fromList(l.indices).buffer.asByteData(),
+                ),
+                l.indices.length,
+                type,
+                p.material,
+                p.bounds,
+                skin,
+                data: keepGeometry ? p : null,
+              ),
+    ];
+    return GpuPrimitive._(
+      vertices,
       device.createBuffer(indexBytes),
       p.indices.length,
-      small ? GpuIndexType.uint16 : GpuIndexType.uint32,
+      type,
       p.material,
       p.bounds,
-      p.skin == null
-          ? null
-          : device.createBuffer(
-              p.skin!.buffer.asByteData(
-                p.skin!.offsetInBytes,
-                p.skin!.lengthInBytes,
-              ),
-            ),
+      skin,
       edges: edges == null || edges.isEmpty
           ? null
           : device.createBuffer(edges.buffer.asByteData()),
       edgeIndexCount: edges?.length ?? 0,
       data: keepGeometry ? p : null,
+      lods: lods,
     );
   }
 

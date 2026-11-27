@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:just_dart/just_dart.dart';
 
 import 'model_data.dart';
+import 'model_lods.dart';
 
 /// How a model file is imported: what an editor saves beside it as
 /// `<model>.import.json` (see [ModelImportSettings.sidecarOf]) and what
@@ -15,6 +16,7 @@ final class ModelImportSettings {
     this.mipmaps = true,
     this.textureCompression = TextureCompression.none,
     this.materials = const {},
+    this.lods,
   });
 
   /// Reads settings saved by [toJson]; anything missing or wrong keeps its
@@ -38,6 +40,7 @@ final class ModelImportSettings {
       }
     }
     final compression = json['textureCompression'];
+    final lods = json['lods'];
     return ModelImportSettings(
       scale: _number(json['scale']) ?? 1.0,
       maxTextureSize: (json['maxTextureSize'] as num?)?.toInt() ?? 4096,
@@ -47,11 +50,12 @@ final class ModelImportSettings {
         orElse: () => TextureCompression.none,
       ),
       materials: materials,
+      lods: lods is Map ? ModelLodSettings.fromJson(lods.cast<String, dynamic>()) : null,
     );
   }
 
-  /// The format written; a file of a newer one is refused.
-  static const int formatVersion = 1;
+  /// The format written; a file of a newer one is refused. 2: [lods].
+  static const int formatVersion = 2;
 
   /// Where the settings of the model at [modelPath] are kept.
   static String sidecarOf(String modelPath) => '$modelPath.import.json';
@@ -81,13 +85,18 @@ final class ModelImportSettings {
   /// without a name).
   final Map<String, Material3DOverride> materials;
 
+  /// The levels of detail cooking builds (with the builder the cooker is
+  /// given); null for none.
+  final ModelLodSettings? lods;
+
   /// Whether these are the defaults: the file as it is.
   bool get isDefault =>
       scale == 1.0 &&
       maxTextureSize == 4096 &&
       mipmaps &&
       textureCompression == TextureCompression.none &&
-      materials.isEmpty;
+      materials.isEmpty &&
+      (lods == null || lods!.isEmpty);
 
   /// These settings with some changed.
   ModelImportSettings copyWith({
@@ -96,12 +105,15 @@ final class ModelImportSettings {
     bool? mipmaps,
     TextureCompression? textureCompression,
     Map<String, Material3DOverride>? materials,
+    ModelLodSettings? lods,
+    bool clearLods = false,
   }) => ModelImportSettings(
     scale: scale ?? this.scale,
     maxTextureSize: maxTextureSize ?? this.maxTextureSize,
     mipmaps: mipmaps ?? this.mipmaps,
     textureCompression: textureCompression ?? this.textureCompression,
     materials: materials ?? this.materials,
+    lods: clearLods ? null : lods ?? this.lods,
   );
 
   /// The settings as saved.
@@ -116,6 +128,7 @@ final class ModelImportSettings {
         for (final key in materials.keys.toList()..sort())
           if (!materials[key]!.isEmpty) key: materials[key]!.toJson(),
       },
+    if (lods != null && !lods!.isEmpty) 'lods': lods!.toJson(),
   };
 
   /// What [materials] calls the material at [index] of [data].
@@ -172,6 +185,7 @@ final class ModelImportSettings {
                 bounds: box(p.bounds),
                 hasTangents: p.hasTangents,
                 skin: p.skin,
+                lods: p.lods,
                 targets: [
                   for (final t in p.targets)
                     MorphTargetData(
@@ -269,6 +283,7 @@ final class ModelImportSettings {
       skins: skins,
       animations: animations,
       warnings: data.warnings,
+      lods: data.lods,
     );
   }
 
@@ -288,6 +303,7 @@ final class ModelImportSettings {
     skins: data.skins,
     animations: data.animations,
     warnings: data.warnings,
+    lods: data.lods,
   );
 
   static double? _number(Object? v) => v is num ? v.toDouble() : null;

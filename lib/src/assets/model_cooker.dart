@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
+
 import 'cooked_model.dart';
 import 'model_data.dart';
 import 'model_import_settings.dart';
+import 'model_lods.dart';
 import 'model_loader.dart';
 import 'texture_decode.dart';
 
@@ -35,8 +38,8 @@ final class CookedResult {
 /// model cooked before has another [cookStamp] and is cooked again.
 ///
 /// 2: textures keep straight alpha; materials keep their UV mode and
-/// layers. 3: morph targets.
-const int cookerVersion = 3;
+/// layers. 3: morph targets. 4: levels of detail.
+const int cookerVersion = 4;
 
 /// A short fingerprint of what a cooked model is made from: the model file
 /// [source], every file it refers to ([files]: a `.gltf`'s buffers and
@@ -49,6 +52,7 @@ String cookStamp(
   Uint8List source,
   ModelImportSettings settings, {
   Map<String, Uint8List> files = const {},
+  ModelLodBuilder? lodBuilder,
 }) {
   // FNV-1a, 32 bits. The multiply by the FNV prime (2^24 + 0x193) is split
   // so no product passes 2^53: exact where integers are doubles (the web).
@@ -68,6 +72,9 @@ String cookStamp(
   }
   eat(utf8.encode(jsonEncode(settings.toJson())));
   eat(utf8.encode('cooker $cookerVersion'));
+  if (lodBuilder != null && settings.lods != null && !settings.lods!.isEmpty) {
+    eat(utf8.encode('lods ${lodBuilder.id}'));
+  }
   return '${source.length.toRadixString(16)}-${h.toRadixString(16).padLeft(8, '0')}';
 }
 
@@ -79,16 +86,21 @@ String cookStamp(
 /// no glTF parsing and no image decoding, and is stamped ([cookStamp]) with
 /// every file it was made from.
 ///
+/// With [ModelImportSettings.lods] and a [lodBuilder], its levels of detail
+/// are built too (in another isolate) and kept in the cooked file; without
+/// a builder they are not, and a warning says so.
+///
 /// Decodes images with Flutter: run it on the main isolate.
 Future<CookedResult> cookModel(
   Uint8List source, {
   required String name,
   ModelFetch? fetch,
   ModelImportSettings settings = const ModelImportSettings(),
+  ModelLodBuilder? lodBuilder,
 }) async {
   // What the model refers to, as read: the stamp covers it.
   final files = <String, Uint8List>{};
-  final data = settings.apply(
+  var data = settings.apply(
     await loadModelData(
       source,
       name: name,
@@ -98,6 +110,14 @@ Future<CookedResult> cookModel(
     ),
   );
   final warnings = <String>[];
+  final lods = settings.lods;
+  if (lods != null && !lods.isEmpty) {
+    if (lodBuilder == null) {
+      warnings.add('Its levels of detail are not built: nothing to build them with was given to the cooker.');
+    } else {
+      data = await compute(_buildLods, (lodBuilder, data, lods));
+    }
+  }
   if (settings.textureCompression != TextureCompression.none) {
     warnings.add(
       '${settings.textureCompression.name.toUpperCase()} texture compression is not made yet: '
@@ -175,7 +195,7 @@ Future<CookedResult> cookModel(
     );
   }
 
-  final stamp = cookStamp(source, settings, files: files);
+  final stamp = cookStamp(source, settings, files: files, lodBuilder: lodBuilder);
   final cooked = ModelData(
     name: data.name,
     meshes: data.meshes,
@@ -189,6 +209,7 @@ Future<CookedResult> cookModel(
     skins: data.skins,
     animations: data.animations,
     warnings: [...data.warnings, ...warnings],
+    lods: data.lods,
   );
   return CookedResult(
     CookedModel.write(cooked, stamp: stamp),
@@ -197,3 +218,5 @@ Future<CookedResult> cookModel(
     stamp: stamp,
   );
 }
+
+ModelData _buildLods((ModelLodBuilder, ModelData, ModelLodSettings) job) => job.$1.build(job.$2, job.$3);

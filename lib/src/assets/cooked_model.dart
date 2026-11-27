@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:just_dart/just_dart.dart';
 
 import 'model_data.dart';
+import 'model_lods.dart';
 
 /// The cooked model format (`.jmodel`): a [ModelData] ready to upload —
 /// vertices and indices as the renderer takes them, textures decoded with
@@ -16,13 +17,14 @@ import 'model_data.dart';
 /// Format 2 stores textures with straight alpha (format 1 stored them
 /// premultiplied, darkening every texel that wasn't opaque) and a
 /// material's UV mode and layers; format 3 adds morph targets (each
-/// primitive's offsets, each mesh's weights and target names). Only the
-/// current format is read: a model
+/// primitive's offsets, each mesh's weights and target names); format 4
+/// adds levels of detail (each primitive's triangles at each level, and
+/// when each is drawn). Only the current format is read: a model
 /// cooked by another version is loaded from its file instead, and cooked
 /// again.
 abstract final class CookedModel {
   /// The format version written, and the only one read.
-  static const int version = 3;
+  static const int version = 4;
 
   static const List<int> _magic = [0x4A, 0x4D, 0x44, 0x4C]; // JMDL
 
@@ -80,6 +82,7 @@ abstract final class CookedModel {
       'bounds': box(data.bounds),
       'roots': data.roots,
       'warnings': data.warnings,
+      if (data.lods != null) 'lods': data.lods!.toJson(),
       'meshes': [
         for (final mesh in data.meshes)
           {
@@ -93,6 +96,10 @@ abstract final class CookedModel {
                   'm': p.material,
                   'b': box(p.bounds),
                   'tan': p.hasTangents,
+                  if (p.lods.isNotEmpty)
+                    'lod': [
+                      for (final l in p.lods) {'i': blob(l.indices), 'e': l.error},
+                    ],
                   if (p.targets.isNotEmpty)
                     'mt': [
                       for (final t in p.targets)
@@ -360,6 +367,9 @@ abstract final class CookedModel {
       name: name ?? header['name'] as String? ?? 'model',
       bounds: box(header['bounds']),
       roots: ints(header['roots']),
+      lods: header['lods'] is Map
+          ? ModelLodInfo.fromJson((header['lods'] as Map).cast<String, dynamic>())
+          : null,
       warnings: [
         for (final w in (header['warnings'] as List? ?? const [])) w as String,
       ],
@@ -376,6 +386,10 @@ abstract final class CookedModel {
                   material: p['m'] as int?,
                   bounds: box(p['b']),
                   hasTangents: p['tan'] as bool? ?? false,
+                  lods: [
+                    for (final l in maps(p['lod']))
+                      PrimitiveLod(uints(l['i'] as int), error: (l['e'] as num?)?.toDouble() ?? 0),
+                  ],
                   targets: [
                     for (final t in maps(p['mt']))
                       MorphTargetData(

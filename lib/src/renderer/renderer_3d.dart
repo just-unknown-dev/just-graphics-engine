@@ -1,16 +1,22 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:just_dart/just_dart.dart';
+import 'package:meta/meta.dart' show internal;
 
 import '../assets/model_data.dart';
 import '../assets/decal_atlas.dart';
 import '../assets/particle_atlas.dart';
 import '../gpu/gpu.dart';
+import 'batch_lod.dart';
 import 'gpu_model.dart';
+import 'impostor.dart';
 import 'instance_batch.dart';
 import 'lighting_3d.dart';
+import 'lod_group.dart';
 import 'overlay_draw.dart';
 import 'particle_draw.dart';
 import 'projected_decal.dart';
@@ -20,9 +26,11 @@ import 'renderer_3d_pipelines.dart';
 import 'skinning.dart';
 import 'sun_shadows.dart';
 
+part 'batch_draws.dart';
 part 'draw_lists.dart';
 part 'editor_lines.dart';
 part 'frame_uniforms.dart';
+part 'impostor_bake.dart';
 part 'joint_palettes.dart';
 part 'particle_pass.dart';
 part 'post_process_3d.dart';
@@ -106,6 +114,33 @@ final class Render3DStats {
   /// Particle trail triangles drawn.
   int ribbonTriangles = 0;
 
+  /// Models ([LodGroup]s) drawn at each level of detail: index 0 is their
+  /// own, 1 the first level after; a model with no levels counts at 0.
+  final List<int> lodLevels = List<int>.filled(8, 0);
+
+  /// Models not drawn: too small or too far ([LodGroup.culled]).
+  int lodCulled = 0;
+
+  /// Models fading between two levels (each drawn twice meanwhile) or
+  /// fading away at their cull size or draw distance; and batch copies
+  /// fading so.
+  int lodFading = 0;
+
+  /// Batches with levels of detail drawn a copy at a time this frame (the
+  /// rest drawn whole at one level).
+  int lodBatchesSplit = 0;
+
+  /// Copies drawn as impostors.
+  int impostors = 0;
+
+  /// Parts of models left out at a coarse level ([GpuPrimitive.atLevel]
+  /// null).
+  int lodPartsDropped = 0;
+
+  /// Shadows of models' parts left out: the model culled, too small or too
+  /// far to cast.
+  int lodShadowsDropped = 0;
+
   /// Draws into the scene's depth for soft particles
   /// ([Renderer3D.softParticles]) and projected decals, within
   /// [drawCalls].
@@ -118,7 +153,9 @@ final class Render3DStats {
       'triangles $triangles, culled $culled, batches $batches, lights $lights, '
       'joints $joints, particles $particles, ribbon triangles '
       '$ribbonTriangles, depth draws $depthDrawCalls, decals $decals, '
-      'projected decals $projectedDecals)';
+      'projected decals $projectedDecals, lod ${lodLevels.join('/')} culled '
+      '$lodCulled fading $lodFading dropped $lodPartsDropped shadows dropped '
+      '$lodShadowsDropped, batches split $lodBatchesSplit, impostors $impostors)';
 }
 
 /// One draw of a frame's lists: its sort key, its squared distance from
@@ -296,8 +333,16 @@ final class Renderer3D {
   final List<List<_Draw>> _casters = [[], []];
   final Map<GpuMaterial, int> _materialIds = {};
   final Map<GpuPrimitive, int> _primitiveIds = {};
-  final List<InstanceBatch> _batches = [];
-  final List<List<InstanceBatch>> _batchCasters = [[], []];
+  final List<_BatchDraw> _batches = [];
+  final List<List<_BatchDraw>> _batchCasters = [[], []];
+  // Impostors in view this frame, a draw a batch (or a level's share).
+  final List<_BatchDraw> _impostorDraws = [];
+  // Batch draws, made once and handed out again each frame.
+  final List<_BatchDraw> _batchDrawPool = [];
+  int _batchDrawsUsed = 0;
+  // Batches with levels of detail, split a copy at a time this frame.
+  final Expando<_BatchSplit> _batchSplits = Expando('batch levels');
+  final LodPick _pickNear = LodPick(), _pickFar = LodPick();
   // Streamed batches' instances in this frame's memory, copied once each.
   final Map<InstanceBatch, GpuBufferView> _streamedViews = Map.identity();
   // Soft particles: where on screen they are (clip space), and the draws
@@ -307,7 +352,7 @@ final class Renderer3D {
   final Matrix4 _softViewProjection = Matrix4.identity();
   final Frustum _softFrustum = Frustum();
   final List<_Draw> _softCasters = [];
-  final List<InstanceBatch> _softBatches = [];
+  final List<_BatchDraw> _softBatches = [];
   // Projected decals in view this frame, packed for their pass.
   Float32List _projectedData = Float32List(kProjectedDecalFloats * 16);
   int _projectedCount = 0;
@@ -351,6 +396,54 @@ final class Renderer3D {
   /// view: a pass of about as many draw calls as the opaque meshes and
   /// batches behind them — for desktops, not phones.
   bool projectedDecals = true;
+
+  /// How levels of detail are picked ([LodGroup]): a bias (a phone's
+  /// lower), the coarsest level, a level forced on everything, the margin
+  /// against flicker, cross-fades, culling and shadows by size, and the
+  /// debug view.
+  final LodSettings3D lod = LodSettings3D();
+
+  /// How impostors asked for without settings of their own are made: how
+  /// many pictures and how big ([ImpostorSettings.phone] on a phone).
+  ImpostorSettings impostorSettings = ImpostorSettings.desktop;
+
+  // Impostors made or asked for, by model and settings; those not yet
+  // made; the card they are drawn on.
+  final Map<(Object, ImpostorSettings), ImpostorSlot> _impostors = {};
+  final List<_PendingImpostor> _pendingImpostors = [];
+  GpuPrimitive? _impostorQuad;
+
+  /// Takes impostors' smaller mip levels from their full-size pictures read
+  /// back, as on OpenGL ES (where a texture's smaller levels can't be drawn
+  /// into), even where they could be drawn: for tests of that path.
+  @internal
+  bool impostorMipsByReadback = false;
+
+  /// The impostor of the model [key] names, made of its [parts] (each a
+  /// primitive, its material and where it is in the model's own space):
+  /// its pictures are taken at the start of the next frame drawn, on the
+  /// GPU, and the slot filled then; every ask after gets the same slot.
+  ImpostorSlot impostorOf(
+    Object key,
+    List<(GpuPrimitive, GpuMaterial, Matrix4)> parts, {
+    ImpostorSettings? settings,
+  }) {
+    final chosen = settings ?? impostorSettings;
+    return _impostors[(key, chosen)] ??= () {
+      final slot = ImpostorSlot();
+      _pendingImpostors.add(_PendingImpostor(slot, List.of(parts), chosen));
+      return slot;
+    }();
+  }
+
+  /// What [LodSettings3D.debugView] draws each level with (level 0 first;
+  /// the last for any coarser): flat colours an engine makes. Null: the
+  /// debug view draws nothing different.
+  List<GpuMaterial>? lodDebugMaterials;
+
+  // Levels of detail: a count of frames drawn, and the clock fades run by.
+  int _lodFrame = 0;
+  final Stopwatch _lodClock = Stopwatch()..start();
 
   /// The clip z a soft particle reads where nothing is drawn: far beyond
   /// any fade.
@@ -482,6 +575,7 @@ final class Renderer3D {
 
     device.beginFrame();
     _resetStats();
+    _bakePendingImpostors();
     _engineViewProjection.setProduct(view.projection, view.view);
     _frustum.setFromViewProjection(_engineViewProjection);
     ClipFixup.flipY(view.projection, _gpuProjection);
@@ -654,6 +748,7 @@ final class Renderer3D {
     if (filled) {
       _drawList(pass, _opaque, bindings, transparent: false);
       _drawBatches(pass, bindings);
+      _drawImpostors(pass, bindings);
       // Decals over what they lie on, before the sky and anything seen
       // through.
       if (_decals.isNotEmpty) {
@@ -760,6 +855,13 @@ final class Renderer3D {
       ..ribbonTriangles = 0
       ..depthDrawCalls = 0
       ..decals = 0
-      ..projectedDecals = 0;
+      ..projectedDecals = 0
+      ..lodCulled = 0
+      ..lodFading = 0
+      ..lodPartsDropped = 0
+      ..lodShadowsDropped = 0
+      ..lodBatchesSplit = 0
+      ..impostors = 0
+      ..lodLevels.fillRange(0, stats.lodLevels.length, 0);
   }
 }

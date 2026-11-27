@@ -91,6 +91,7 @@ final class GpuPrimitive {
     this.edges,
     this.edgeIndexCount = 0,
     this.data,
+    this.lods = const [],
   });
 
   /// [kVertexFloats] floats per vertex.
@@ -115,8 +116,21 @@ final class GpuPrimitive {
   /// primitive, else null.
   final GpuBuffer? skin;
 
+  /// Its levels of detail after its own (level 1 on), each drawing these
+  /// [vertices] with an index buffer of its own; null where the part is
+  /// dropped at that level. Empty without levels of detail.
+  final List<GpuPrimitive?> lods;
+
+  /// What draws it at level of detail [level]: itself at 0 (and past its
+  /// last level, its coarsest), null where it is dropped.
+  GpuPrimitive? atLevel(int level) {
+    if (level <= 0 || lods.isEmpty) return this;
+    return lods[level > lods.length ? lods.length - 1 : level - 1];
+  }
+
   /// This primitive drawing [vertices] — a morphed copy's — within
-  /// [bounds], sharing its indices, skin and edges.
+  /// [bounds], sharing its indices, skin and edges (and its levels of
+  /// detail, drawing the same [vertices]).
   GpuPrimitive withVertices(GpuBuffer vertices, Aabb3 bounds) => GpuPrimitive._(
     vertices,
     indices,
@@ -128,6 +142,7 @@ final class GpuPrimitive {
     edges: edges,
     edgeIndexCount: edgeIndexCount,
     data: data,
+    lods: [for (final l in lods) l?.withVertices(vertices, bounds)],
   );
 
   /// Its vertices and indices on the CPU, as uploaded (a model's are its

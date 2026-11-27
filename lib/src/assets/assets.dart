@@ -17,6 +17,7 @@ export 'model_clip_set.dart';
 export 'model_cooker.dart';
 export 'model_data.dart';
 export 'model_import_settings.dart';
+export 'model_lods.dart';
 export 'model_loader.dart';
 export 'particle_atlas.dart';
 export 'particle_meshes.dart';

@@ -106,5 +106,21 @@
     "ProjectedDecalFragment": {
         "type": "fragment",
         "file": "shaders/core/projected_decal.frag"
+    },
+    "ImpostorVertex": {
+        "type": "vertex",
+        "file": "shaders/core/impostor.vert"
+    },
+    "ImpostorFragment": {
+        "type": "fragment",
+        "file": "shaders/core/impostor.frag"
+    },
+    "ImpostorBakeVertex": {
+        "type": "vertex",
+        "file": "shaders/core/impostor_bake.vert"
+    },
+    "ImpostorBakeFragment": {
+        "type": "fragment",
+        "file": "shaders/core/impostor_bake.frag"
     }
 }

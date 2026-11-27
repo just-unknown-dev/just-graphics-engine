@@ -249,6 +249,40 @@ const GpuVertexLayout _ribbonLayout = GpuVertexLayout([
   ),
 ]);
 
+/// Impostors: a card's corners (positions), then a copy's model and normal
+/// matrices (a batch's instances).
+const GpuVertexLayout _impostorLayout = GpuVertexLayout([
+  _positions,
+  GpuVertexBufferLayout(
+    stride: kBatchInstanceFloats * 4,
+    perInstance: true,
+    attributes: [..._model, ..._normalMatrix],
+  ),
+]);
+
+/// Taking an impostor's pictures: a mesh's vertices but its tangents,
+/// then a picture's matrix and the part's normal matrix per copy.
+const GpuVertexLayout _impostorBakeLayout = GpuVertexLayout([
+  GpuVertexBufferLayout(
+    stride: VertexOffsets.stride,
+    attributes: [
+      GpuVertexAttribute(
+        'position',
+        GpuVertexFormat.float3,
+        VertexOffsets.position,
+      ),
+      GpuVertexAttribute('normal', GpuVertexFormat.float3, VertexOffsets.normal),
+      GpuVertexAttribute('texcoord', GpuVertexFormat.float2, VertexOffsets.uv),
+      GpuVertexAttribute('color', GpuVertexFormat.float4, VertexOffsets.color),
+    ],
+  ),
+  GpuVertexBufferLayout(
+    stride: kBatchInstanceFloats * 4,
+    perInstance: true,
+    attributes: [..._model, ..._normalMatrix],
+  ),
+]);
+
 /// The pipelines `Renderer3D` draws with.
 @internal
 abstract final class Renderer3DPipelines {
@@ -395,6 +429,21 @@ abstract final class Renderer3DPipelines {
     layout: _projectedDecalLayout,
   );
 
+  /// Impostors: a card turned to the camera, showing the model's three
+  /// nearest pictures blended, lit as lit meshes are.
+  static const impostor = PipelineSpec(
+    'ImpostorVertex',
+    'ImpostorFragment',
+    layout: _impostorLayout,
+  );
+
+  /// Taking an impostor's pictures: a model's parts into the atlas.
+  static const impostorBake = PipelineSpec(
+    'ImpostorBakeVertex',
+    'ImpostorBakeFragment',
+    layout: _impostorBakeLayout,
+  );
+
   /// All of them.
   static const all = [
     lit,
@@ -417,5 +466,7 @@ abstract final class Renderer3DPipelines {
     particle,
     ribbon,
     projectedDecal,
+    impostor,
+    impostorBake,
   ];
 }

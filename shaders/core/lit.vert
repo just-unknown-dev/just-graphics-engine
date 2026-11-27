@@ -46,6 +46,9 @@ out vec2 v_texcoord;
 out vec4 v_color;
 out vec4 v_shadow;
 out vec4 v_shadow2;
+// A level of detail's screen-door fade (normal_0.w): above 0 fading in,
+// below 0 fading out, 0 whole.
+flat out float v_fade;
 
 void main() {
   mat4 model = mat4(model_0, model_1, model_2, model_3);
@@ -61,4 +64,5 @@ void main() {
   vec3 n = normalize(v_normal + vec3(1e-6));
   v_shadow = frame.light_view_projection * vec4(world.xyz + n * frame.shadow.y, 1.0);
   v_shadow2 = frame.light_view_projection_2 * vec4(world.xyz + n * frame.cascade.z, 1.0);
+  v_fade = normal_0.w;
 }

@@ -27,51 +27,53 @@ extension _DrawLists on Renderer3D {
     _viewmodelTransparent.clear();
     _materialIds.clear();
     _primitiveIds.clear();
-    // Opaque draws go front to back in depth buckets over the first
-    // kilometre: a hint for early depth rejection, nothing depends on it.
-    const near = 0.0;
-    const far = 1000.0;
     final eye = view.cameraPosition;
+    _pickLods(scene, view);
+    final debugMaterials = lod.debugView ? lodDebugMaterials : null;
     for (final instance in scene.instances) {
+      instance
+        ..lodDrawn = null
+        ..lodFade = 0
+        ..lodMaterial = null;
       if (!instance.visible || instance.shadowOnly) continue;
       final bounds = instance.bounds;
       final viewmodel = instance.layer == MeshLayer.viewmodel;
+      // A model's level of detail: culled whole, a part dropped, or the
+      // level to draw (and, fading, the level going too).
+      final group = viewmodel ? null : instance.lod;
+      if (group != null) {
+        if (group.countedFrame != _lodFrame) {
+          group.countedFrame = _lodFrame;
+          if (group.culled) {
+            stats.lodCulled++;
+          } else {
+            stats.lodLevels[math.min(group.level, stats.lodLevels.length - 1)]++;
+            if (group.fading || group.fadingAway) stats.lodFading++;
+          }
+        }
+        if (group.culled) continue;
+      }
       // Hands are held in view: their own lens decides what of them shows.
       if (!viewmodel && !_frustum.intersectsAabb(bounds)) {
         stats.culled++;
         continue;
       }
-      final material = _materialId(instance.material);
-      final mesh = _primitiveId(instance.primitive);
-      final pipeline = _pipelineBits(instance);
-      bounds.centerInto(_centre);
-      final distance2 = _centre.distanceToSquared(eye);
-      final data = instance.material.data;
-      if (data.alphaMode == AlphaMode.blend) {
-        (viewmodel ? _viewmodelTransparent : _transparent).add((
-          SortKey.transparent(
-            phase: 3,
-            depth: 0,
-            pipeline: pipeline,
-            material: material,
-            mesh: mesh,
-          ),
-          distance2,
-          instance,
-        ));
-      } else {
-        (viewmodel ? _viewmodelOpaque : _opaque).add((
-          SortKey.opaque(
-            phase: data.alphaMode == AlphaMode.mask ? 2 : 1,
-            pipeline: pipeline,
-            material: material,
-            mesh: mesh,
-            depth: SortKey.depthBucket(math.sqrt(distance2), near, far),
-          ),
-          distance2,
-          instance,
-        ));
+      if (group != null) {
+        group.seenFrame = _lodFrame;
+        if (debugMaterials != null && debugMaterials.isNotEmpty) {
+          instance.lodMaterial = debugMaterials[math.min(group.level, debugMaterials.length - 1)];
+        }
+        if (group.fading) _fadeTwin(instance, group, eye);
+        final drawn = instance.primitive.atLevel(group.level);
+        if (drawn == null) {
+          stats.lodPartsDropped++;
+          continue;
+        }
+        instance
+          ..lodDrawn = drawn
+          ..lodFade = group.drawnFade;
       }
+      _addDraw(instance, eye, viewmodel: viewmodel);
     }
     // Decals in the order given: a later one lies over an earlier.
     _decals.clear();
@@ -98,98 +100,77 @@ extension _DrawLists on Renderer3D {
     _collectBatches(scene, view);
   }
 
-  /// The batches seen from [view]: visible, in the frustum and within
-  /// their reach, by material so each material is bound once.
-  void _collectBatches(Render3DScene scene, Render3DView view) {
-    _batches.clear();
-    _streamedViews.clear();
-    void add(InstanceBatch batch) {
-      if (!batch.visible || batch.count == 0) return;
-      if (!_frustum.intersectsAabb(batch.bounds) ||
-          !_withinReach(batch, view)) {
-        stats.culled += batch.count;
-        return;
-      }
-      _batches.add(batch);
-    }
-
-    scene.batches.forEach(add);
-    scene.particleMeshes.forEach(add);
-    _batches.sort((a, b) {
-      final m = _materialId(a.material).compareTo(_materialId(b.material));
-      return m != 0
-          ? m
-          : _primitiveId(a.primitive).compareTo(_primitiveId(b.primitive));
-    });
-  }
-
-  /// The batches casting into [fit]'s shadow map, into [casters].
-  void _collectBatchCasters(
-    Render3DScene scene,
-    Render3DView view,
-    ShadowFit fit,
-    List<InstanceBatch> casters,
-  ) {
-    void add(InstanceBatch batch) {
-      if (!batch.visible || !batch.castShadows || batch.count == 0) return;
-      if (!_withinReach(batch, view)) return;
-      if (!fit.frustum.intersectsAabb(batch.bounds)) return;
-      casters.add(batch);
-      stats.shadowCasters += batch.count;
-    }
-
-    scene.batches.forEach(add);
-    scene.particleMeshes.forEach(add);
-  }
-
-  /// [batch]'s instances on the GPU, uploaded again when they changed —
-  /// or, streamed, copied into this frame's memory once.
-  GpuBufferView _batchBuffer(InstanceBatch batch) {
-    if (batch.streamed) {
-      return _streamedViews[batch] ??= device.frameData(
-        batch.data.buffer.asByteData(
-          batch.data.offsetInBytes,
-          batch.data.lengthInBytes,
+  /// Adds [instance]'s draw (its level of detail's primitive, its debug
+  /// material) to the frame's lists, keyed and with its distance from [eye].
+  void _addDraw(MeshInstance instance, Vector3 eye, {required bool viewmodel}) {
+    // Opaque draws go front to back in depth buckets over the first
+    // kilometre: a hint for early depth rejection, nothing depends on it.
+    const near = 0.0;
+    const far = 1000.0;
+    final drawnMaterial = instance.lodMaterial ?? instance.material;
+    final material = _materialId(drawnMaterial);
+    final mesh = _primitiveId(instance.lodDrawn ?? instance.primitive);
+    final pipeline = _pipelineBits(instance);
+    instance.bounds.centerInto(_centre);
+    final distance2 = _centre.distanceToSquared(eye);
+    final data = instance.material.data;
+    if (data.alphaMode == AlphaMode.blend) {
+      (viewmodel ? _viewmodelTransparent : _transparent).add((
+        SortKey.transparent(phase: 3, depth: 0, pipeline: pipeline, material: material, mesh: mesh),
+        distance2,
+        instance,
+      ));
+    } else {
+      (viewmodel ? _viewmodelOpaque : _opaque).add((
+        SortKey.opaque(
+          phase: data.alphaMode == AlphaMode.mask ? 2 : 1,
+          pipeline: pipeline,
+          material: material,
+          mesh: mesh,
+          depth: SortKey.depthBucket(math.sqrt(distance2), near, far),
         ),
-      );
+        distance2,
+        instance,
+      ));
     }
-    var upload = _batchUploads[batch];
-    if (upload == null || upload.revision != batch.revision) {
-      final data = batch.data;
-      upload = _batchUploads[batch] = _BatchUpload(
-        device.createBuffer(
-          data.buffer.asByteData(data.offsetInBytes, data.lengthInBytes),
-        ),
-        batch.revision,
-      );
-    }
-    return upload.buffer.view();
   }
 
-  /// Draws the batches collected for this frame, each in one call.
-  void _drawBatches(GpuPass pass, _LitBindings bindings) {
-    if (_batches.isEmpty) return;
-    final lit = _pipelines[Renderer3DPipelines.lit];
-    _bindLit(pass, false, bindings, transparent: false);
-    GpuMaterial? bound;
-    for (final batch in _batches) {
-      if (!identical(bound, batch.material)) {
-        _bindMaterial(pass, lit, batch.material, transparent: false);
-        bound = batch.material;
-      }
-      _setCull(pass, batch.material.data, mirrored: batch.mirrored);
-      final primitive = batch.primitive;
-      pass
-        ..setVertexBuffer(0, primitive.vertices.view())
-        ..setVertexBuffer(1, _batchBuffer(batch))
-        ..setIndexBuffer(primitive.indices.view(), primitive.indexType)
-        ..drawIndexed(primitive.indexCount, instances: batch.count);
-      stats
-        ..drawCalls += 1
-        ..batches += 1
-        ..instances += batch.count
-        ..triangles += primitive.indexCount ~/ 3 * batch.count;
+  /// Picks every model's level of detail for this frame and [view], from
+  /// the bounds of all its instances (in view or not: its shadow may be).
+  void _pickLods(Render3DScene scene, Render3DView view) {
+    final frame = ++_lodFrame;
+    final time = _lodClock.elapsedMicroseconds / 1e6;
+    for (final instance in scene.instances) {
+      final group = instance.lod;
+      if (group != null && instance.visible) group.include(instance.bounds, frame);
     }
+    for (final instance in scene.instances) {
+      final group = instance.lod;
+      if (group != null && instance.visible) {
+        group.pick(view, frame, view.cameraPosition, view.projection, time, lod);
+      }
+    }
+  }
+
+  /// Draws the level going while [instance]'s [group] fades: its twin,
+  /// placed and posed as it is, dithered out as the level coming dithers
+  /// in.
+  void _fadeTwin(MeshInstance instance, LodGroup group, Vector3 eye) {
+    final from = instance.primitive.atLevel(group.fromLevel);
+    if (from == null) return;
+    final twin = instance.lodTwin ??= MeshInstance(from, instance.material, instance.world);
+    twin
+      ..primitive = from
+      ..material = instance.material
+      ..skin = instance.skin
+      ..localBounds = instance.localBounds
+      ..layer = instance.layer
+      ..castShadows = false
+      ..lodMaterial = instance.lodMaterial
+      ..lodDrawn = null
+      ..lodFade = -math.max(group.fade, 1e-3)
+      ..setWorld(instance.world);
+    _addDraw(twin, eye, viewmodel: false);
   }
 
   /// Switches [pass] to the lit pipeline for [skinned] draws and binds
@@ -253,14 +234,16 @@ extension _DrawLists on Renderer3D {
     var start = 0;
     while (start < list.length) {
       final first = list[start].$3;
+      final firstPrimitive = first.lodDrawn ?? first.primitive;
+      final firstMaterial = first.lodMaterial ?? first.material;
       final skinned = _skinned(first);
       final mirrored = InstanceBatch.isMirrored(first.world);
       var end = start + 1;
       if (!transparent && !(skinned && uniformSkins)) {
         while (end < list.length) {
           final next = list[end].$3;
-          if (!identical(next.primitive, first.primitive) ||
-              !identical(next.material, first.material) ||
+          if (!identical(next.lodDrawn ?? next.primitive, firstPrimitive) ||
+              !identical(next.lodMaterial ?? next.material, firstMaterial) ||
               _skinned(next) != skinned ||
               InstanceBatch.isMirrored(next.world) != mirrored) {
             break;
@@ -275,12 +258,12 @@ extension _DrawLists on Renderer3D {
         // A new pipeline starts with no bindings.
         boundMaterial = null;
       }
-      if (!identical(boundMaterial, first.material)) {
-        _bindMaterial(pass, lit, first.material, transparent: transparent);
-        boundMaterial = first.material;
+      if (!identical(boundMaterial, firstMaterial)) {
+        _bindMaterial(pass, lit, firstMaterial, transparent: transparent);
+        boundMaterial = firstMaterial;
       }
-      _setCull(pass, first.material.data, mirrored: mirrored);
-      final primitive = first.primitive;
+      _setCull(pass, firstMaterial.data, mirrored: mirrored);
+      final primitive = firstPrimitive;
       pass.setVertexBuffer(0, primitive.vertices.view());
       if (skinned) {
         pass
@@ -364,6 +347,9 @@ extension _DrawLists on Renderer3D {
         instance.world,
         skinned ? instance.skin : null,
       );
+      // normal_0.w, which the normal matrix leaves free: the level of
+      // detail's screen-door fade (lit shaders read it, shadows ignore it)
+      out[i * stride + 19] = instance.lodFade;
     }
     return out.buffer.asByteData(0, count * stride * 4);
   }

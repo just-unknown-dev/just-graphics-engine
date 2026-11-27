@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
 
+import 'model_lods.dart';
+
 /// Floats per vertex in [PrimitiveData.vertices]: position (3), normal (3),
 /// tangent (4, w = handedness; all zero when the file had none), uv (2),
 /// colour (4).
@@ -53,10 +55,15 @@ final class ModelData {
     this.skins = const [],
     this.animations = const [],
     this.warnings = const [],
+    this.lods,
   });
 
   /// Where it came from.
   final String name;
+
+  /// Its levels of detail, when they were built (each primitive's in
+  /// [PrimitiveData.lods]); null for none.
+  final ModelLodInfo? lods;
 
   /// Where each mesh node's morph target weights sit in a pose.
   late final MorphLayout morphs = MorphLayout._of(this);
@@ -114,6 +121,7 @@ final class ModelData {
     skins: skins,
     animations: animations,
     warnings: warnings,
+    lods: lods,
   );
 
   /// Calls [visit] for every node of the shown scene, parents first, with
@@ -248,6 +256,7 @@ final class PrimitiveData {
     required this.hasTangents,
     this.skin,
     this.targets = const [],
+    this.lods = const [],
   });
 
   /// [kVertexFloats] floats per vertex.
@@ -271,6 +280,11 @@ final class PrimitiveData {
 
   /// Its morph targets, in the mesh's order; empty for none.
   final List<MorphTargetData> targets;
+
+  /// Its levels of detail after its own (level 1 on): each the same
+  /// vertices with fewer triangles, empty where the part is dropped. One a
+  /// level of the model's ([ModelData.lods]); none when it has none.
+  final List<PrimitiveLod> lods;
 
   /// How many vertices there are.
   int get vertexCount => vertices.length ~/ kVertexFloats;

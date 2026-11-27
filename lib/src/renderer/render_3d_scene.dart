@@ -1,8 +1,10 @@
 import 'package:just_dart/just_dart.dart';
+import 'package:meta/meta.dart' show internal;
 
 import 'gpu_model.dart';
 import 'instance_batch.dart';
 import 'lighting_3d.dart';
+import 'lod_group.dart';
 import 'overlay_draw.dart';
 import 'particle_draw.dart';
 import 'posed_model.dart';
@@ -79,6 +81,34 @@ final class MeshInstance {
   /// posed skin's reach); null uses the primitive's.
   Aabb3? localBounds;
 
+  /// The model it is part of, for levels of detail: the instances of one
+  /// group switch level together, and are culled together. Null: drawn as
+  /// it is.
+  LodGroup? lod;
+
+  /// What the renderer draws this frame (its primitive at the group's
+  /// level); null: [primitive].
+  @internal
+  GpuPrimitive? lodDrawn;
+
+  /// The screen-door fade it is drawn with this frame: above 0 fading in,
+  /// below 0 fading out, 0 whole.
+  @internal
+  double lodFade = 0;
+
+  /// Its other half while its group fades between levels: the level going.
+  @internal
+  MeshInstance? lodTwin;
+
+  /// What the debug view draws it with this frame; null: [material].
+  @internal
+  GpuMaterial? lodMaterial;
+
+  /// What its shadow is drawn from this frame (its primitive at its group's
+  /// shadow level); null: [primitive].
+  @internal
+  GpuPrimitive? lodShadow;
+
   final Aabb3 _bounds = Aabb3();
   bool _boundsStale = true;
 
@@ -152,11 +182,14 @@ final class Render3DScene {
   /// With [posed], the instances follow its pose (see
   /// [PosedModel.place]) and skinned primitives are drawn skinned;
   /// without, the model shows its rest pose and skins their bind pose.
+  /// With [lod], its instances are one model for levels of detail: they
+  /// switch level together ([LodGroup]).
   List<MeshInstance> addModel(
     GpuModel model,
     Matrix4 worldFromModel, {
     bool correctAxes = true,
     PosedModel? posed,
+    LodGroup? lod,
   }) {
     final added = <MeshInstance>[];
     final root = correctAxes
@@ -177,7 +210,9 @@ final class Render3DScene {
           primitive,
           model.materialOf(primitive),
           world,
-        )..node = node;
+        )
+          ..node = node
+          ..lod = lod;
         if (posed != null && skin != null && primitive.skin != null) {
           instance
             ..skin = posed.palettes[skin]

@@ -11,22 +11,8 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
   'LitSkinnedUniformVertex': {'Frame': _frame, 'Skin': _skin},
   'LitFragment': {
     'Frame': _frame,
-    'Lights': const NullUniformBlock('Lights', 528, {
-      'count': 0,
-      'position_range': 16,
-      'color': 144,
-      'direction': 272,
-      'cone': 400,
-    }),
-    'Material': const NullUniformBlock('Material', 112, {
-      'base_color': 0,
-      'emissive': 16,
-      'params': 32,
-      'flags': 48,
-      'uv_transform': 64,
-      'uv_rotation': 80,
-      'layers': 96,
-    }),
+    'Lights': _lights,
+    'Material': _material,
   },
   'ShadowVertex': {'Shadow': _shadow},
   'ShadowSkinnedVertex': {'Shadow': _shadow},
@@ -81,7 +67,24 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
   'RibbonVertex': {'Frame': _frame},
   'ProjectedDecalVertex': {'ProjectedDecals': _projectedDecals},
   'ProjectedDecalFragment': {'ProjectedDecals': _projectedDecals},
+  'ImpostorVertex': {'Frame': _frame, 'Impostor': _impostor},
+  'ImpostorFragment': {
+    'Frame': _frame,
+    'Lights': _lights,
+    'Impostor': _impostor,
+  },
+  'ImpostorBakeVertex': const {},
+  'ImpostorBakeFragment': {
+    'Material': _material,
+    'Bake': const NullUniformBlock('Bake', 16, {'mode': 0}),
+  },
 };
+
+const _impostor = NullUniformBlock('Impostor', 48, {
+  'params': 0,
+  'centre': 16,
+  'tint': 32,
+});
 
 const _projectedDecals = NullUniformBlock('ProjectedDecals', 128, {
   'view_projection': 0,
@@ -115,6 +118,24 @@ const _frame = NullUniformBlock('Frame', 576, {
 });
 
 const _shadow = NullUniformBlock('Shadow', 64, {'light_view_projection': 0});
+
+const _lights = NullUniformBlock('Lights', 528, {
+  'count': 0,
+  'position_range': 16,
+  'color': 144,
+  'direction': 272,
+  'cone': 400,
+});
+
+const _material = NullUniformBlock('Material', 112, {
+  'base_color': 0,
+  'emissive': 16,
+  'params': 32,
+  'flags': 48,
+  'uv_transform': 64,
+  'uv_rotation': 80,
+  'layers': 96,
+});
 
 const _skin = NullUniformBlock('Skin', 3072, {'rows': 0});
 

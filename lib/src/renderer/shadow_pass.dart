@@ -63,6 +63,19 @@ extension _ShadowPass on Renderer3D {
       }
       final alpha = instance.material.data.alphaMode;
       if (alpha == AlphaMode.blend) continue;
+      // A model's shadow: none when it is culled, far or small; else drawn
+      // a level coarser than the model is.
+      final group = instance.lod;
+      GpuPrimitive? caster = instance.primitive;
+      if (group != null) {
+        final level = group.shadowLevel(lod);
+        caster = level < 0 ? null : instance.primitive.atLevel(level);
+        if (caster == null) {
+          stats.lodShadowsDropped++;
+          continue;
+        }
+      }
+      instance.lodShadow = identical(caster, instance.primitive) ? null : caster;
       if (!fit.frustum.intersectsAabb(instance.bounds)) continue;
       final masked = alpha == AlphaMode.mask;
       casters.add((
@@ -70,7 +83,7 @@ extension _ShadowPass on Renderer3D {
           phase: 1,
           pipeline: _pipelineBits(instance, masked: masked),
           material: masked ? _materialId(instance.material) : 0,
-          mesh: _primitiveId(instance.primitive),
+          mesh: _primitiveId(caster),
           depth: 0,
         ),
         0.0,
@@ -100,7 +113,7 @@ extension _ShadowPass on Renderer3D {
     GpuTexture? joints,
     ShadowFit fit,
     List<_Draw> casters,
-    List<InstanceBatch> batchCasters,
+    List<_BatchDraw> batchCasters,
   ) {
     final size = shadows.mapSize;
     final map = targets.acquire(
@@ -194,8 +207,10 @@ extension _ShadowPass on Renderer3D {
       for (final draw in _opaque) {
         if (_softFrustum.intersectsAabb(draw.$3.bounds)) _softCasters.add(draw);
       }
-      for (final batch in _batches) {
-        if (_softFrustum.intersectsAabb(batch.bounds)) _softBatches.add(batch);
+      for (final draw in _batches) {
+        if (_softFrustum.intersectsAabb(draw.batch.bounds)) {
+          _softBatches.add(draw);
+        }
       }
       casters = _softCasters;
       batches = _softBatches;
@@ -224,7 +239,7 @@ extension _ShadowPass on Renderer3D {
     GpuTexture depth,
     Matrix4 viewProjection,
     List<_Draw> casters,
-    List<InstanceBatch> batchCasters, {
+    List<_BatchDraw> batchCasters, {
     required double clear,
     required bool shadow,
   }) {
@@ -292,7 +307,7 @@ extension _ShadowPass on Renderer3D {
       if (!(skinned && uniformSkins)) {
         while (end < casters.length) {
           final next = casters[end].$3;
-          if (!identical(next.primitive, first.primitive) ||
+          if (!identical(next.lodShadow ?? next.primitive, first.lodShadow ?? first.primitive) ||
               _skinned(next) != skinned ||
               (next.material.data.alphaMode == AlphaMode.mask) != masked ||
               (masked && !identical(next.material, first.material))) {
@@ -303,7 +318,7 @@ extension _ShadowPass on Renderer3D {
       }
       use(skinned: skinned, masked: masked);
       if (masked) mask(first.material);
-      final primitive = first.primitive;
+      final primitive = first.lodShadow ?? first.primitive;
       pass.setVertexBuffer(0, primitive.vertices.view());
       if (skinned) {
         pass
@@ -330,16 +345,16 @@ extension _ShadowPass on Renderer3D {
       counted();
       start = end;
     }
-    for (final batch in batchCasters) {
-      final masked = batch.material.data.alphaMode == AlphaMode.mask;
+    for (final draw in batchCasters) {
+      final masked = draw.material.data.alphaMode == AlphaMode.mask;
       use(skinned: false, masked: masked);
-      if (masked) mask(batch.material);
-      final primitive = batch.primitive;
+      if (masked) mask(draw.material);
+      final primitive = draw.primitive;
       pass
         ..setVertexBuffer(0, primitive.vertices.view())
-        ..setVertexBuffer(1, _batchBuffer(batch))
+        ..setVertexBuffer(1, _drawBuffer(draw))
         ..setIndexBuffer(primitive.indices.view(), primitive.indexType)
-        ..drawIndexed(primitive.indexCount, instances: batch.count);
+        ..drawIndexed(primitive.indexCount, instances: draw.count);
       counted();
     }
   }

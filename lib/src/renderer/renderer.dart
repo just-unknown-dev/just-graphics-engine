@@ -6,9 +6,11 @@
 /// vertex layouts) and the parts of `renderer_3d.dart`.
 library;
 
+export 'batch_lod.dart' hide LodPick;
 export 'dynamic_resolution.dart';
 export 'gpu_environment_map.dart';
 export 'gpu_model.dart';
+export 'impostor.dart';
 export 'instance_batch.dart';
 export 'lighting_3d.dart';
 export 'morph_deformer.dart';
@@ -17,9 +19,10 @@ export 'overlay_draw.dart';
 export 'particle_draw.dart';
 export 'posed_model.dart';
 export 'projected_decal.dart';
+export 'lod_group.dart';
 export 'render_3d_scene.dart';
 export 'render_3d_view.dart';
-export 'renderer_3d.dart';
+export 'renderer_3d.dart' hide impostorBasis, impostorDirection;
 export 'scene_3d_view.dart';
 export 'skinning.dart';
 export 'sun_shadows.dart';

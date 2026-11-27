@@ -123,6 +123,6 @@ void main() {
       face.meshes.single.primitives.single.targets[1].normals,
     );
     expect(t[0].normals, isNull);
-    expect(CookedModel.version, 3);
+    expect(CookedModel.version, greaterThanOrEqualTo(3), reason: 'morph targets came in format 3');
   });
 }

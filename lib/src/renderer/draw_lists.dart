@@ -38,6 +38,7 @@ extension _DrawLists on Renderer3D {
     _syncBatches(scene, index, frame);
     // Every model's level (in view or not: its shadow may be), counted.
     final time = _lodClock.elapsedMicroseconds / 1e6;
+    _pickHlod(scene, view, frame, time);
     for (final group in _frameGroups) {
       group.pick(view, frame, eye, view.projection, time, lod);
       group.countedFrame = frame;
@@ -63,6 +64,8 @@ extension _DrawLists on Renderer3D {
         return;
       }
       if (instance.shadowOnly) return;
+      // its HLOD cluster's proxy stands for it
+      if (instance.hlodFrame == frame && instance.hlodHidden) return;
       if (!inside && !_frustum.intersectsAabb(instance.bounds)) return;
       inFrustum++;
       final group = instance.lod;
@@ -96,6 +99,13 @@ extension _DrawLists on Renderer3D {
           ..lodFade = group.drawnFade;
       }
       if (hidden) instance.lodMaterial = _hiddenMaterial;
+      // fading with its HLOD cluster's proxy
+      if (instance.hlodFrame == frame) {
+        if (instance.hlodFade != 0) instance.lodFade = instance.hlodFade;
+        if (instance.hlodDebug >= 0 && debugMaterials != null && debugMaterials.isNotEmpty) {
+          instance.lodMaterial = debugMaterials[math.min(instance.hlodDebug, debugMaterials.length - 1)];
+        }
+      }
       _addDraw(instance, eye, viewmodel: false);
     }
     // Hands are held in view: their own lens decides what of them shows.
@@ -175,6 +185,55 @@ extension _DrawLists on Renderer3D {
         distance2,
         instance,
       ));
+    }
+  }
+
+  /// Decides every HLOD cluster for this frame (parents first, each asking
+  /// its own), and tells its members and proxy: hidden, faded, or drawn as
+  /// they are.
+  void _pickHlod(Render3DScene scene, Render3DView view, int frame, double time) {
+    if (scene.hlodClusters.isEmpty) return;
+    final eye = view.cameraPosition;
+    for (final c in scene.hlodClusters) {
+      c.pick(frame, eye, view.projection, time, lod, fades: lod.crossFade);
+    }
+    for (final c in scene.hlodClusters) {
+      final cover = c.coveredBy, q = c.toward;
+      var membersHidden = false, proxyHidden = false;
+      var memberFade = 0.0, proxyFade = 0.0;
+      if (cover >= 1) {
+        membersHidden = proxyHidden = true;
+      } else if (cover > 0) {
+        // its parent's proxy coming over it: whichever of its own shows
+        final proxyShows = q >= 0.5;
+        membersHidden = proxyShows;
+        proxyHidden = !proxyShows;
+        memberFade = proxyFade = -cover;
+      } else if (q <= 0) {
+        proxyHidden = true;
+      } else if (q >= 1) {
+        membersHidden = true;
+      } else {
+        proxyFade = q;
+        memberFade = -q;
+      }
+      for (final m in c.members) {
+        m
+          ..hlodFrame = frame
+          ..hlodHidden = membersHidden
+          ..hlodFade = memberFade
+          ..hlodDebug = -1;
+      }
+      for (final p in c.proxy) {
+        p
+          ..hlodFrame = frame
+          ..hlodHidden = proxyHidden
+          ..hlodFade = proxyFade
+          ..hlodDebug = c.level + 2;
+      }
+      if (!proxyHidden) stats.hlodProxies++;
+      // each hidden member once: a covered cell's are its region's count
+      if (membersHidden && cover <= 0) stats.hlodHidden += c.members.length;
     }
   }
 
@@ -330,7 +389,7 @@ extension _DrawLists on Renderer3D {
   }) {
     final uniforms = _materialUniforms[material] ??= _materialBuffer(
       lit,
-      material.data,
+      material,
     );
     pass
       ..setUniforms('Material', uniforms.view())

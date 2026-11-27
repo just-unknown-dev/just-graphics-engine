@@ -59,6 +59,8 @@ extension _ShadowPass on Renderer3D {
     // lens never puts them: they are not in the index.
     index.instances.queryFrustum(fit.frustum, (instance, _, inside) {
       if (!instance.visible || !instance.castShadows) return;
+      // its HLOD cluster's proxy casts for it
+      if (instance.hlodFrame == _lodFrame && instance.hlodHidden) return;
       final alpha = instance.material.data.alphaMode;
       if (alpha == AlphaMode.blend) return;
       // A model's shadow: none when it is culled, far or small; else drawn

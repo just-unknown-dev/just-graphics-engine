@@ -85,10 +85,10 @@ void main() {
       );
       // The smoke puffs are not one picture four times.
       expect(
-        [
+        {
           for (final s in [ParticleSprite.smoke0, ParticleSprite.smoke1])
             alphaAt(s, 0.4, 0.45),
-        ].toSet(),
+        },
         hasLength(2),
       );
       for (final s in ParticleSprite.values) {

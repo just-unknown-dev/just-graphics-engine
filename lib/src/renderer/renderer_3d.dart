@@ -137,6 +137,13 @@ final class Render3DStats {
   /// Copies drawn as impostors.
   int impostors = 0;
 
+  /// HLOD clusters showing their proxy (wholly or fading), and the
+  /// instances they hide.
+  int hlodProxies = 0;
+
+  /// Instances an HLOD cluster's proxy stands for this frame.
+  int hlodHidden = 0;
+
   /// Occluders drawn into the occlusion image.
   int occluders = 0;
 
@@ -238,14 +245,75 @@ final class Renderer3D {
 
   /// Creates a renderer on [device], loading and creating every pipeline
   /// up front.
+  ///
+  /// On a GPU, it first draws a texture of sRGB colour and reads it back:
+  /// where sampling did not decode it (Impeller's OpenGL ES), it sets
+  /// [GpuDevice.srgbDecode] false and its shaders decode colour maps
+  /// themselves.
   static Future<Renderer3D> create(GpuDevice device) async {
     final pipelines = await PipelineSet.load(
       device,
       'core.shaderbundle',
       Renderer3DPipelines.all,
     );
-    return Renderer3D._(device, pipelines, DefaultTextures(device));
+    final renderer = Renderer3D._(device, pipelines, DefaultTextures(device));
+    if (device.srgbDecode && device.caps.backend == 'flutter_gpu') {
+      device.srgbDecode = await renderer._samplingDecodesSrgb();
+    }
+    return renderer;
   }
+
+  /// Whether sampling a texture made in an sRGB format decodes it here: a
+  /// 4 × 4 texture of sRGB 128 (linear 0.216, 55 of 255) drawn through the
+  /// FXAA pass, which leaves a flat image as it is, into a plain 8-bit
+  /// target and read back. True when it can't tell.
+  Future<bool> _samplingDecodesSrgb() async {
+    try {
+      final source = device.createTexture(
+        const GpuTextureDesc(
+          width: 4,
+          height: 4,
+          format: GpuFormat.rgba8Srgb,
+          storage: GpuStorage.host,
+        ),
+      );
+      source.upload(
+        Uint8List.fromList([
+          for (var i = 0; i < 16; i++) ...[128, 128, 128, 255],
+        ]).buffer.asByteData(),
+      );
+      final target = device.createTexture(
+        const GpuTextureDesc(width: 4, height: 4, renderTarget: true),
+      );
+      final fx = _pipelines[Renderer3DPipelines.fxaa];
+      final block = fx.uniformBlock('Fxaa')!;
+      final w = _writers.of(block)
+        ..vec4(block.offsetOf('texel')!, 0.25, 0.25, 0, 0);
+      final commands = device.commands();
+      commands.beginPass(
+          GpuRenderTargets([GpuColorTarget(target, load: GpuLoad.dontCare)]),
+        )
+        ..setPipeline(fx)
+        ..setUniforms('Fxaa', device.frameData(w.bytes))
+        ..setTexture('source', source, sampler: GpuSampler.nearestClamp)
+        ..setVertexBuffer(0, _fullscreen.view())
+        ..setDepth(test: false, write: false)
+        ..setCull(GpuCull.none)
+        ..draw(3);
+      if (!await commands.submit()) return true;
+      final image = target.toImage();
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      if (data == null || data.lengthInBytes < 4) return true;
+      return data.getUint8(0) < 92;
+    } on Object {
+      return true;
+    }
+  }
+
+  /// Whether the shaders decode [texture] themselves: it holds sRGB colour
+  /// and the GPU samples it undecoded.
+  bool _rawSrgb(GpuTexture texture) => !device.srgbDecode && texture.desc.format.isSrgb;
 
   /// A renderer on [device], or on this platform's GPU when that is null —
   /// or null, after telling [onUnsupported] why, where there is no Flutter
@@ -911,6 +979,8 @@ final class Renderer3D {
       ..lodBatchesSplit = 0
       ..impostors = 0
       ..occluders = 0
+      ..hlodProxies = 0
+      ..hlodHidden = 0
       ..occluderTriangles = 0
       ..occluded = 0
       ..occlusionMicros = 0

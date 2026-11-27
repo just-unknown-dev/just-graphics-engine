@@ -2,6 +2,7 @@ import 'package:just_dart/just_dart.dart';
 import 'package:meta/meta.dart' show internal;
 
 import 'gpu_model.dart';
+import 'hlod.dart';
 import 'instance_batch.dart';
 import 'lighting_3d.dart';
 import 'lod_group.dart';
@@ -146,12 +147,28 @@ final class MeshInstance {
   @internal
   int hiddenFrame = -1;
 
+  /// The frame its HLOD cluster last decided for it, and what: not drawn
+  /// at all, or its screen-door fade (0 whole).
+  @internal
+  int hlodFrame = -1;
+
+  /// Whether its HLOD cluster hides it this frame.
+  @internal
+  bool hlodHidden = false;
+
+  /// Its fade from its HLOD cluster this frame.
+  @internal
+  double hlodFade = 0;
+
+  /// The LOD debug view's colour for it as an HLOD proxy, or -1.
+  @internal
+  int hlodDebug = -1;
+
   final Aabb3 _bounds = Aabb3();
   bool _boundsStale = true;
 
   /// Bumped whenever its [bounds] may have changed: what the renderer's
-  /// spatial index watches.
-  @internal
+  /// spatial index (and HLOD) watch.
   int boundsRevision = 0;
 
   /// Which spatial index it is in (the renderer's), or null.
@@ -198,6 +215,11 @@ final class MeshInstance {
 final class Render3DScene {
   /// Mesh instances.
   final List<MeshInstance> instances = [];
+
+  /// Hierarchical levels of detail: groups of [instances] drawn from far
+  /// away as one proxy each (also in [instances]), cells before the
+  /// regions that hold them or after: the renderer asks parents first.
+  final List<HlodCluster> hlodClusters = [];
 
   /// Many copies of a mesh each, drawn in a call each: grass, tiles.
   final List<InstanceBatch> batches = [];

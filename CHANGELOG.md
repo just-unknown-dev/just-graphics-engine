@@ -1,11 +1,19 @@
-## Unreleased
+## 0.2.0
 
-### Changed
-
-* The lit fragment shader's lighting (BRDF, sun and its shadow cascades, lights, ambient and environment, fog, tonemapping, the screen-door fade) is in `shaders/core/lighting.glsl`, included by it and by the impostors' (the bundle's include path is the package root). Nothing drawn changes.
+Skeletons for just_game_engine's rigs, retargeting, bone masks and IK: a model's node tree as arrays, clips a model can take from elsewhere, and poses worked out from a node down. And morph targets — face shapes — loaded, played and drawn.
 
 ### Added
 
+* `SkeletonTopology.of(model)`: a model's node tree as flat arrays — each node's parent, a parents-first order in which every subtree is one run (`orderIndex`, `subtreeSizes`, `subtreeOf`), depths, children, names (`indexOf`, `nameOf`), `pathBetween`, `isAncestor`, which nodes are joints and the top one (`rootJoint`), and the rest pose in model space (`restModelSpace`). Built once per model. `evaluate(pose, out)` and `evaluateSubtree(pose, out, node)` work out model-space matrices — of the whole tree, or of what is below one changed node.
+* `ModelClipSet`: `GpuModel.clips` is one now. It reads a model's own clips by name as before, and holds clips added for it under keys of their own (`add`); a key it has no clip for is handed to its `resolver` once (`isPending`), and `invalidate` forgets added ones.
+* `Skeleton.topology` and `Skeleton.evaluateSubtree`.
+* `writeAnimationGlb(model, animations)`: a model's node tree and clips as a `.glb` with no meshes — a file of clips other models take from.
+* **Morph targets** (face shapes, blend shapes):
+  * The glTF loader reads each primitive's `targets` (POSITION and NORMAL offsets, sparse accessors included) into `PrimitiveData.targets` (`MorphTargetData`), and each mesh's `weights` and `extras.targetNames` (`MeshData.weights`, `targetNames`, `targetCount`, `targetName`). A mesh without normals (flat-shaded) keeps its targets' moves.
+  * Animation channels on `weights` play: `Pose.weights` holds every mesh node's weights in a run (`ModelData.morphs`, a `MorphLayout`: `offsets`, `counts`, `defaults`, `names`); `Pose.setRest`, `setFrom` and `blend` carry them.
+  * `PosedModel.update` draws each instance with targets in its weights' shape: `morphVertices` moves only the vertices a target moves, on the CPU, and a `MorphedPrimitive` writes them round three host buffers only when the weights change (all 0 draws the primitive itself); skinning stays on the GPU. `GpuModel.device`; `GpuPrimitive.withVertices`.
+  * Cooked models are format 3 (`CookedModel.version`, `cookerVersion` 3): they keep targets, weights and names. Models cooked before are cooked again.
+* `morphFaceGlb()` in `testing`: a face with four morph targets and a clip of their weights.
 * Texture mip streaming: `Renderer3D.textureStreaming` (`TextureStreaming`, off until switched on): a model's maps bigger than `startSize` (128) are uploaded from that size down (`StreamedTexture.small`); while one is drawn covering more pixels than it holds (`texelsPerPixel`, measured to the near side of its instance's bounds), its bigger levels are read again through the model's loader (`ModelUploader.upload`'s `reload`) — `loadsAtOnce` at a time — and swapped into its materials (`GpuMaterial.streamed`); after `dropAfterFrames` frames not needed, or past `budgetBytes` (needed longest ago going first; a texture with no room is not read), it goes back to the small one. `removeModel` stops streaming a model's. `ModelUploader.textureOf` makes a texture of levels.
 * `GpuModel.memoryBytes`: about what a model holds (its geometry on the GPU and the CPU, its levels' indices, its textures).
 * HLOD: `Render3DScene.hlodClusters`, a list of `HlodCluster` — proxy instances standing for member instances (a cell of a level's still things merged and simplified) once the cluster looks smaller than its `screenSize` (its bounds' sphere's share of the view's height). Each frame: near, its members are drawn; far, its proxy alone; while it switches, both, screen-door dithered the two ways over `fadeSeconds` (with `lod.crossFade`; popping without). A cluster's `parent` (a region's) stands for it once that is far enough too: the region's proxy hides the cell's proxy and its members. Hidden members cast no shadow, a shown proxy does. `HlodCluster.enabled` switches one off; `Render3DStats.hlodProxies` and `hlodHidden` count the proxies drawn and what they stand for; the LOD debug view colours proxies by their level.
@@ -26,34 +34,15 @@
 * `MeshInstance.layer` (`MeshLayer.world`, `MeshLayer.viewmodel`): viewmodel instances — first-person hands — are drawn after the world's opaque and transparent draws, through `Render3DView.viewmodelProjection` (or the view's own), their depth squeezed into the nearest `Render3DView.viewmodelDepth` of the range so the world never covers them. Never culled by the world's frustum; they cast no shadows but are shadowed.
 * `MeshInstance.shadowOnly`: drawn into the shadow maps alone.
 
-### Fixed
-
-* **Colour maps washed out on Windows.** Impeller's OpenGL ES backend (the Windows app's, through ANGLE) samples a texture made in an sRGB format as plain bytes: every colour and emissive map, a layered material's layers, the built-in decals' colours and a particle's own texture were drawn too light and grey (sRGB 128 came out as 206 rather than 154). `Renderer3D.create` now draws such a texture and reads it back; where sampling did not decode it, it sets the new `GpuDevice.srgbDecode` false, sRGB textures are made in their plain format (`GpuFormat.plain`; their `desc` still says sRGB) and the shaders decode them (`shaders/core/srgb.glsl`: the `Material` block's `uv_rotation.yzw` flag the colour map, emissive map and layers, `Particles.options.z` a particle's texture, the new `ProjectedDecals.options.x` the decals' atlas). Where the GPU decodes as it samples (Vulkan, Metal) nothing changes. Impostors baked from textured models take the right colours too.
-
-## 0.2.0
-
-Skeletons for just_game_engine's rigs, retargeting, bone masks and IK: a model's node tree as arrays, clips a model can take from elsewhere, and poses worked out from a node down. And morph targets — face shapes — loaded, played and drawn.
-
-### Added
-
-* `SkeletonTopology.of(model)`: a model's node tree as flat arrays — each node's parent, a parents-first order in which every subtree is one run (`orderIndex`, `subtreeSizes`, `subtreeOf`), depths, children, names (`indexOf`, `nameOf`), `pathBetween`, `isAncestor`, which nodes are joints and the top one (`rootJoint`), and the rest pose in model space (`restModelSpace`). Built once per model. `evaluate(pose, out)` and `evaluateSubtree(pose, out, node)` work out model-space matrices — of the whole tree, or of what is below one changed node.
-* `ModelClipSet`: `GpuModel.clips` is one now. It reads a model's own clips by name as before, and holds clips added for it under keys of their own (`add`); a key it has no clip for is handed to its `resolver` once (`isPending`), and `invalidate` forgets added ones.
-* `Skeleton.topology` and `Skeleton.evaluateSubtree`.
-* `writeAnimationGlb(model, animations)`: a model's node tree and clips as a `.glb` with no meshes — a file of clips other models take from.
-* **Morph targets** (face shapes, blend shapes):
-  * The glTF loader reads each primitive's `targets` (POSITION and NORMAL offsets, sparse accessors included) into `PrimitiveData.targets` (`MorphTargetData`), and each mesh's `weights` and `extras.targetNames` (`MeshData.weights`, `targetNames`, `targetCount`, `targetName`). A mesh without normals (flat-shaded) keeps its targets' moves.
-  * Animation channels on `weights` play: `Pose.weights` holds every mesh node's weights in a run (`ModelData.morphs`, a `MorphLayout`: `offsets`, `counts`, `defaults`, `names`); `Pose.setRest`, `setFrom` and `blend` carry them.
-  * `PosedModel.update` draws each instance with targets in its weights' shape: `morphVertices` moves only the vertices a target moves, on the CPU, and a `MorphedPrimitive` writes them round three host buffers only when the weights change (all 0 draws the primitive itself); skinning stays on the GPU. `GpuModel.device`; `GpuPrimitive.withVertices`.
-  * Cooked models are format 3 (`CookedModel.version`, `cookerVersion` 3): they keep targets, weights and names. Models cooked before are cooked again.
-* `morphFaceGlb()` in `testing`: a face with four morph targets and a clip of their weights.
-
 ### Changed
 
 * `PosedModel.nodeNamed` looks the name up in a map instead of walking every node.
+* The lit fragment shader's lighting (BRDF, sun and its shadow cascades, lights, ambient and environment, fog, tonemapping, the screen-door fade) is in `shaders/core/lighting.glsl`, included by it and by the impostors' (the bundle's include path is the package root). Nothing drawn changes.
 
 ### Fixed
 
 * `AnimationClip` treated any sampler four values wide as a rotation — slerped and made unit — and held at most four values: a weights sampler of four (or more) targets came out wrong.
+* **Colour maps washed out on Windows.** Impeller's OpenGL ES backend (the Windows app's, through ANGLE) samples a texture made in an sRGB format as plain bytes: every colour and emissive map, a layered material's layers, the built-in decals' colours and a particle's own texture were drawn too light and grey (sRGB 128 came out as 206 rather than 154). `Renderer3D.create` now draws such a texture and reads it back; where sampling did not decode it, it sets the new `GpuDevice.srgbDecode` false, sRGB textures are made in their plain format (`GpuFormat.plain`; their `desc` still says sRGB) and the shaders decode them (`shaders/core/srgb.glsl`: the `Material` block's `uv_rotation.yzw` flag the colour map, emissive map and layers, `Particles.options.z` a particle's texture, the new `ProjectedDecals.options.x` the decals' atlas). Where the GPU decodes as it samples (Vulkan, Metal) nothing changes. Impostors baked from textured models take the right colours too.
 
 ## 0.1.0
 

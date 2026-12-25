@@ -1,8 +1,8 @@
 @Tags(['gpu'])
 library;
 
-// Colour maps hold sRGB. Where the GPU decodes it as it samples (this test
-// harness's backend) and where it doesn't, so the shaders do
+// Colour maps hold sRGB. Where the GPU decodes it as it samples (the test
+// harness's backend on a desktop) and where it doesn't, so the shaders do
 // (GpuDevice.srgbDecode false, as Renderer3D.create finds on Impeller's
 // OpenGL ES: the Windows app), the same scenes draw the same: a colour map
 // against the factor it stands for, an emissive map, a layered material's
@@ -46,8 +46,11 @@ void main() {
   Future<RgbaPixels> draw(void Function(Renderer3D renderer, Render3DScene scene) fill, {required bool shaders}) async {
     final device = createGpuDevice()!;
     final renderer = await Renderer3D.create(device);
-    expect(device.srgbDecode, isTrue, reason: 'the harness\'s GPU decodes as it samples: the start-up check says so');
-    device.srgbDecode = !shaders;
+    // Run on a phone with OpenGL ES, the shaders decode both times.
+    if (device.caps.api != GpuApi.openGles) {
+      expect(device.srgbDecode, isTrue, reason: 'the GPU decodes as it samples: the start-up check says so');
+    }
+    if (shaders) device.srgbDecode = false;
     renderer
       ..shadows.enabled = false
       ..bloom.enabled = false;

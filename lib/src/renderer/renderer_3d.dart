@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:just_dart/just_dart.dart';
@@ -10,7 +9,9 @@ import 'package:meta/meta.dart' show internal;
 import '../assets/model_data.dart';
 import '../assets/decal_atlas.dart';
 import '../assets/particle_atlas.dart';
+import '../gpu/gl_context_gate.dart';
 import '../gpu/gpu.dart';
+import '../gpu/read_back.dart';
 import 'aabb_tree.dart';
 import 'batch_lod.dart';
 import 'gpu_model.dart';
@@ -240,6 +241,7 @@ final class Renderer3D {
       skinning = device.caps.floatTextures
           ? SkinningMode.texture
           : SkinningMode.uniforms,
+      _hdr = device.caps.hdrRenderTarget,
       _fullscreen = device.createBuffer(
         Float32List.fromList([-1, -1, 3, -1, -1, 3]).buffer.asByteData(),
       );
@@ -251,6 +253,13 @@ final class Renderer3D {
   /// where sampling did not decode it (Impeller's OpenGL ES), it sets
   /// [GpuDevice.srgbDecode] false and its shaders decode colour maps
   /// themselves.
+  ///
+  /// On Android's OpenGL ES it waits until Flutter can draw (while the app
+  /// is in the background, until it is back), and tries the float formats
+  /// it draws into, which not every such device can: without `rgba16f` it
+  /// draws straight to the 8-bit image, as where
+  /// [GpuCaps.hdrRenderTarget] is false, and without `r32f` it draws no
+  /// shadows, soft particles or projected decals.
   static Future<Renderer3D> create(GpuDevice device) async {
     final pipelines = await PipelineSet.load(
       device,
@@ -261,54 +270,113 @@ final class Renderer3D {
     if (device.srgbDecode && device.caps.backend == 'flutter_gpu') {
       device.srgbDecode = await renderer._samplingDecodesSrgb();
     }
+    if (renderer._gate != null) {
+      renderer._hdr =
+          renderer._hdr &&
+          await renderer._drawsInto(
+            GpuFormat.rgba16f,
+            samples: device.caps.msaa ? 4 : 1,
+          );
+      renderer._depthMaps = await renderer._drawsInto(GpuFormat.r32f);
+    }
     return renderer;
   }
 
   /// Whether sampling a texture made in an sRGB format decodes it here: a
-  /// 4 × 4 texture of sRGB 128 (linear 0.216, 55 of 255) drawn through the
-  /// FXAA pass, which leaves a flat image as it is, into a plain 8-bit
-  /// target and read back. True when it can't tell.
+  /// 4 × 4 texture of sRGB 128 (linear 0.216, 55 of 255) drawn into a plain
+  /// 8-bit target and read back. True when it can't tell.
   Future<bool> _samplingDecodesSrgb() async {
-    try {
-      final source = device.createTexture(
-        const GpuTextureDesc(
+    final red = await _drawnRed(_flatGrey(GpuFormat.rgba8Srgb));
+    return red == null || red < 92;
+  }
+
+  /// Whether [format] can be drawn into, with [samples] a pixel, and then
+  /// sampled: flat grey drawn through it comes out as it went in. Flutter
+  /// GPU says yes to every format, whatever the device's OpenGL ES can do.
+  Future<bool> _drawsInto(GpuFormat format, {int samples = 1}) async {
+    final red = await _drawnRed(
+      _flatGrey(GpuFormat.rgba8),
+      through: format,
+      samples: samples,
+    );
+    return red != null && (red - 128).abs() <= 3;
+  }
+
+  /// 4 × 4 pixels of 128 grey, in [format].
+  GpuTexture _flatGrey(GpuFormat format) =>
+      device.createTexture(
+        GpuTextureDesc(
           width: 4,
           height: 4,
-          format: GpuFormat.rgba8Srgb,
+          format: format,
           storage: GpuStorage.host,
         ),
-      );
-      source.upload(
+      )..upload(
         Uint8List.fromList([
           for (var i = 0; i < 16; i++) ...[128, 128, 128, 255],
         ]).buffer.asByteData(),
       );
-      final target = device.createTexture(
-        const GpuTextureDesc(width: 4, height: 4, renderTarget: true),
-      );
+
+  /// [source], 4 × 4 pixels of one colour, drawn into a plain 8-bit target
+  /// — [through] a target of that format first, with [samples] a pixel —
+  /// and its red read back; null when it can't be. Each step is the FXAA
+  /// pass, which leaves a flat image as it is.
+  Future<int?> _drawnRed(
+    GpuTexture source, {
+    GpuFormat? through,
+    int samples = 1,
+  }) async {
+    try {
+      await _gate?.open();
+      GpuTexture target(GpuFormat format, {int samples = 1}) =>
+          device.createTexture(
+            GpuTextureDesc(
+              width: 4,
+              height: 4,
+              format: format,
+              samples: samples,
+              renderTarget: true,
+              shaderRead: samples == 1,
+            ),
+          );
       final fx = _pipelines[Renderer3DPipelines.fxaa];
       final block = fx.uniformBlock('Fxaa')!;
       final w = _writers.of(block)
         ..vec4(block.offsetOf('texel')!, 0.25, 0.25, 0, 0);
+      final uniforms = device.frameData(w.bytes);
       final commands = device.commands();
-      commands.beginPass(
-          GpuRenderTargets([GpuColorTarget(target, load: GpuLoad.dontCare)]),
-        )
-        ..setPipeline(fx)
-        ..setUniforms('Fxaa', device.frameData(w.bytes))
-        ..setTexture('source', source, sampler: GpuSampler.nearestClamp)
-        ..setVertexBuffer(0, _fullscreen.view())
-        ..setDepth(test: false, write: false)
-        ..setCull(GpuCull.none)
-        ..draw(3);
-      if (!await commands.submit()) return true;
-      final image = target.toImage();
-      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      image.dispose();
-      if (data == null || data.lengthInBytes < 4) return true;
-      return data.getUint8(0) < 92;
+      void draw(GpuTexture from, GpuColorTarget to) =>
+          commands.beginPass(GpuRenderTargets([to]))
+            ..setPipeline(fx)
+            ..setUniforms('Fxaa', uniforms)
+            ..setTexture('source', from, sampler: GpuSampler.nearestClamp)
+            ..setVertexBuffer(0, _fullscreen.view())
+            ..setDepth(test: false, write: false)
+            ..setCull(GpuCull.none)
+            ..draw(3);
+
+      var from = source;
+      if (through != null) {
+        final middle = target(through);
+        draw(
+          from,
+          samples > 1
+              ? GpuColorTarget(
+                  target(through, samples: samples),
+                  resolve: middle,
+                  store: GpuStore.resolve,
+                )
+              : GpuColorTarget(middle),
+        );
+        from = middle;
+      }
+      final out = target(GpuFormat.rgba8);
+      draw(from, GpuColorTarget(out, load: GpuLoad.dontCare));
+      if (!await commands.submit()) return null;
+      final pixels = await readBack(out);
+      return pixels == null || pixels.length < 4 ? null : pixels[0];
     } on Object {
-      return true;
+      return null;
     }
   }
 
@@ -353,6 +421,17 @@ final class Renderer3D {
   /// Texture mip streaming: off until switched on (before models are
   /// uploaded); see [TextureStreaming].
   TextureStreaming get textureStreaming => uploader.streaming!;
+
+  // What holds drawing back here (Android's OpenGL ES), if anything does.
+  late final GlContextGate? _gate = switch (device) {
+    GatedGpuDevice(:final gate) => gate,
+    _ => null,
+  };
+
+  // Whether the scene is drawn in `rgba16f`, and whether depth can be
+  // drawn into `r32f` (shadow maps, the scene's depth).
+  bool _hdr;
+  bool _depthMaps = true;
 
   final PipelineSet _pipelines;
   final GpuBuffer _fullscreen;
@@ -401,9 +480,15 @@ final class Renderer3D {
   int get framesInFlight => _inFlight;
 
   /// Whether [maxFramesInFlight] frames are on the GPU: draw again once
-  /// one finishes (show the last image meanwhile). [render] itself never
-  /// refuses.
-  bool get isBusy => _inFlight >= maxFramesInFlight;
+  /// one finishes (show the last image meanwhile). [render] itself does not
+  /// refuse then.
+  ///
+  /// On Android's OpenGL ES also while the app is in the background, and
+  /// for a moment once it is back: Flutter can't draw then, and [render]
+  /// draws nothing.
+  bool get isBusy => _inFlight >= maxFramesInFlight || _held;
+
+  bool get _held => !(_gate?.isOpen ?? true);
 
   // Scratch, reused every frame.
   final Matrix4 _engineViewProjection = Matrix4.identity();
@@ -681,14 +766,17 @@ final class Renderer3D {
   ///
   /// If recording fails, the frame is given back unpresented, what it held
   /// is let go of, and the error is rethrown.
+  ///
+  /// On Android's OpenGL ES, it draws nothing and completes with false
+  /// while Flutter can't draw ([isBusy]).
   Future<bool> render(
     Render3DScene scene,
     Render3DView view,
     GpuSurface surface, {
     int? frame,
   }) {
-    final caps = device.caps;
-    final hdr = caps.hdrRenderTarget;
+    if (_held) return Future.value(false);
+    final hdr = _hdr;
     final width = math.max(1, view.width), height = math.max(1, view.height);
     if (surface.width != width || surface.height != height) {
       surface.resize(width, height);
@@ -774,7 +862,7 @@ final class Renderer3D {
     int height,
   ) {
     final caps = device.caps;
-    final hdr = caps.hdrRenderTarget;
+    final hdr = _hdr;
     final samples = msaa && caps.msaa ? 4 : 1;
     _shadowMaps.clear();
     for (var c = 0; c < _cascades; c++) {
@@ -850,9 +938,14 @@ final class Renderer3D {
     // Soft particles fade against the scene's depth, and projected decals
     // find what they lie on in it: drawn first, round them all.
     final surfaces = filled && (_opaque.isNotEmpty || _batches.isNotEmpty);
-    final soft = surfaces && softParticles && _wantsSceneDepth(scene, view);
+    final soft =
+        surfaces &&
+        _depthMaps &&
+        softParticles &&
+        _wantsSceneDepth(scene, view);
     final projected =
         surfaces &&
+        _depthMaps &&
         projectedDecals &&
         scene.projectedDecals.isNotEmpty &&
         _collectProjectedDecals(scene, widen: soft);

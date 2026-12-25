@@ -1,9 +1,11 @@
-// Where Flutter GPU and dart:io may be imported, and what this package may
-// depend on. The web has no Flutter GPU, so every public library except
-// testing.dart must compile without it: only the flutter_gpu backend
-// imports it, reached through the gpu barrel's `if (dart.library.ffi)`
-// branch. fixtures.dart is pure Dart, for tools. And the package stands
-// alone: it never imports a game engine (just_game_engine imports it).
+// Where Flutter GPU, dart:io and the browser's libraries may be imported,
+// and what this package may depend on. The web has no Flutter GPU, so every
+// public library must compile there without it: only the flutter_gpu backend
+// and the test probe import it, neither reached by a web build. And only
+// the WebGL 2 backend imports the browser's libraries, which no other
+// platform has. fixtures.dart is pure Dart, for tools. And the package
+// stands alone: it never imports a game engine (just_game_engine imports
+// it).
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -14,9 +16,29 @@ final _directive = RegExp(
   multiLine: true,
 );
 
-/// Every file of this package [entry] reaches when only default URIs are
-/// followed (what a web build compiles), with the URIs each one imports.
-Map<String, List<String>> _reach(String entry) {
+/// The conditional URIs of a directive, each with its condition.
+final _condition = RegExp(r"if\s*\(([^)]*)\)\s*'([^']+)'");
+
+/// The URI [directive] stands for where [libraries] are the conditions that
+/// hold: the first whose condition does, else its default.
+String _uri(RegExpMatch directive, Set<String> libraries) {
+  for (final m in _condition.allMatches(directive.group(2)!)) {
+    if (libraries.contains(m.group(1)!.trim())) return m.group(2)!;
+  }
+  return directive.group(1)!;
+}
+
+/// What holds in a web build, and in a native one.
+const _web = {'dart.library.js_interop'};
+const _native = {'dart.library.ffi', 'dart.library.io'};
+
+/// Every file of this package [entry] reaches where [libraries] hold (or
+/// none does, so only default URIs are followed), with the URIs each one
+/// imports.
+Map<String, List<String>> _reach(
+  String entry, [
+  Set<String> libraries = const {},
+]) {
   final seen = <String, List<String>>{};
   final queue = [File(entry).absolute.uri];
   final lib = Directory('lib').absolute.uri;
@@ -25,7 +47,9 @@ Map<String, List<String>> _reach(String entry) {
     final path = uri.toFilePath();
     if (seen.containsKey(path)) continue;
     final source = File(path).readAsStringSync();
-    final uris = [for (final m in _directive.allMatches(source)) m.group(1)!];
+    final uris = [
+      for (final m in _directive.allMatches(source)) _uri(m, libraries),
+    ];
     seen[path] = uris;
     for (final u in uris) {
       if (u.startsWith('package:just_graphics_engine/')) {
@@ -40,6 +64,12 @@ Map<String, List<String>> _reach(String entry) {
   return seen;
 }
 
+/// Whether [uri] is a library only a browser has.
+bool _isBrowsers(String uri) =>
+    uri.startsWith('dart:js') ||
+    uri == 'dart:ui_web' ||
+    uri.startsWith('package:web/');
+
 /// Every Dart file under lib/.
 Iterable<File> _libFiles() => Directory('lib')
     .listSync(recursive: true)
@@ -52,29 +82,73 @@ void main() {
     'gpu',
     'assets',
     'renderer',
+    'testing',
     'fixtures',
   ]) {
-    test('$library.dart compiles without Flutter GPU (the web branch)', () {
-      final reached = _reach('lib/$library.dart');
+    test('$library.dart compiles for the web, without Flutter GPU', () {
+      final reached = _reach('lib/$library.dart', _web);
       final offenders = [
         for (final MapEntry(:key, :value) in reached.entries)
-          if (value.any((u) => u.startsWith('package:flutter_gpu'))) key,
+          if (value.any(
+            (u) => u.startsWith('package:flutter_gpu') || u == 'dart:ffi',
+          ))
+            key,
       ];
       expect(offenders, isEmpty);
       expect(reached.length, greaterThan(1));
     });
+
+    test(
+      "$library.dart compiles natively, without the browser's libraries",
+      () {
+        for (final MapEntry(:key, :value) in _reach(
+          'lib/$library.dart',
+          _native,
+        ).entries) {
+          expect(value.where(_isBrowsers), isEmpty, reason: key);
+        }
+      },
+    );
   }
 
-  test('the walk takes the web branch of a conditional export', () {
-    final reached = _reach(
-      'lib/just_graphics_engine.dart',
-    ).keys.map((p) => p.replaceAll(r'\', '/'));
-    expect(
-      reached,
-      contains(endsWith('lib/src/gpu/create_gpu_device_stub.dart')),
-    );
-    expect(reached, isNot(contains(endsWith('flutter_gpu_device.dart'))));
-    expect(reached, contains(endsWith('lib/src/renderer/scene_3d_view.dart')));
+  test('each platform gets its device: WebGL 2, Flutter GPU, or none', () {
+    for (final (libraries, device) in [
+      (_web, 'webgl_gpu_device.dart'),
+      (_native, 'flutter_gpu_device.dart'),
+      (const <String>{}, 'create_gpu_device_stub.dart'),
+    ]) {
+      final reached = [
+        for (final path in _reach(
+          'lib/just_graphics_engine.dart',
+          libraries,
+        ).keys)
+          path.replaceAll(r'\', '/').split('/').last,
+      ];
+      expect(reached, contains(device));
+      expect(
+        reached.where(
+          (f) => const {
+            'webgl_gpu_device.dart',
+            'flutter_gpu_device.dart',
+            'create_gpu_device_stub.dart',
+          }.contains(f),
+        ),
+        [device],
+      );
+      expect(reached, contains('scene_3d_view.dart'));
+    }
+  });
+
+  test("only the WebGL 2 backend imports the browser's libraries", () {
+    final importers = {
+      for (final f in _libFiles())
+        for (final m in _directive.allMatches(f.readAsStringSync()))
+          if (_isBrowsers(m.group(1)!)) f.path.replaceAll(r'\', '/'),
+    };
+    expect(importers, {
+      'lib/src/gpu/backends/webgl_bindings.dart',
+      'lib/src/gpu/backends/webgl_gpu_device.dart',
+    });
   });
 
   test('fixtures.dart reaches only dart: libraries, so `dart run` can '
@@ -100,7 +174,7 @@ void main() {
     expect(importers, [
       'lib/src/gpu/backends/flutter_gpu_device.dart',
       'lib/src/gpu/shader_bundle_loader.dart',
-      'lib/src/testing/gpu_test_harness.dart',
+      'lib/src/testing/flutter_gpu_probe.dart',
     ]);
   });
 

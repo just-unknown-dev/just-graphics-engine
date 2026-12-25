@@ -8,7 +8,7 @@ extension _ShadowPass on Renderer3D {
   void _fitShadows(Render3DScene scene, Render3DView view) {
     final sun = scene.sun;
     _cascades = 0;
-    if (shadows.enabled && shadows.strength > 0 && sun.enabled) {
+    if (_depthMaps && shadows.enabled && shadows.strength > 0 && sun.enabled) {
       final count = shadows.cascades.clamp(1, 2);
       _cascadeSplit = shadows.distance * shadows.cascadeSplit.clamp(0.05, 0.95);
       if (_fitter.fit(

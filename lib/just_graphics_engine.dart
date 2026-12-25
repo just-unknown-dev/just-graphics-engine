@@ -19,8 +19,10 @@
 /// final renderer = await Renderer3D.tryCreate(onUnsupported: (r) => reason = r);
 /// ```
 ///
-/// [Renderer3D.tryCreate] gives null where Flutter GPU can't draw (the web,
-/// Impeller off, Android on OpenGL ES); [Scene3DView] then shows the reason.
+/// [Renderer3D.tryCreate] gives null where there is nothing to draw with (a
+/// browser without WebGL 2, Impeller off, an Android device with neither
+/// Vulkan nor OpenGL ES 3);
+/// [Scene3DView] then shows the reason.
 ///
 /// just_game_engine draws its 3D scenes with this package:
 /// `EngineConfig(services: [Graphics3D()])` there.

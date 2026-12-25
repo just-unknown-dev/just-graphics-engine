@@ -27,6 +27,12 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // The Impeller backend a debug or profile build asks for: vulkan, or
+        // opengles to try OpenGL ES on a device that has Vulkan
+        // (flutter build apk --profile -P impellerBackend=opengles). A
+        // release build always picks for itself.
+        manifestPlaceholders["impellerBackend"] =
+            (project.findProperty("impellerBackend") as String?) ?: "vulkan"
     }
 
     buildTypes {

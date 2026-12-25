@@ -1,13 +1,14 @@
 @Tags(['gpu'])
 library;
 
-// The GPU layer on Flutter GPU, drawing with the shaders every app ships
+// The GPU layer on a GPU, drawing with the shaders every app ships
 // (the bundle holds no test-only ones): WireVertex + ColorFragment for flat
 // colour, FullscreenVertex + FxaaFragment to read a texture back.
 
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_dart/just_dart.dart';
 import 'package:just_graphics_engine/gpu.dart';
@@ -141,7 +142,7 @@ void main() {
   ];
 
   test('the device reports its capabilities', () {
-    expect(device.caps.backend, 'flutter_gpu');
+    expect(device.caps.backend, kIsWeb ? 'webgl2' : 'flutter_gpu');
     expect(device.caps.uniformAlignment, greaterThan(0));
     expect(device.caps.depthFormat.isDepth, isTrue);
   }, skip: skip);

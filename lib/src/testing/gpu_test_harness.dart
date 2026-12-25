@@ -1,37 +1,7 @@
-import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter_gpu/gpu.dart' as gpu;
-
-/// Why Flutter GPU can't be used here, or null when it can.
-///
-/// Tests that render call this first and skip when it returns a reason, so a
-/// plain `flutter test` stays green. Run them with
-/// `flutter test --enable-impeller --enable-flutter-gpu --tags gpu`.
-String? gpuUnavailableReason() {
-  try {
-    gpu.gpuContext;
-    return null;
-  } on Object catch (e) {
-    return '$e';
-  }
-}
-
-/// Submits [commandBuffer] and completes once the GPU has finished it.
-///
-/// Reading an image back straight after `submit()` can return stale or empty
-/// pixels (seen on the OpenGL ES backend). Waiting for completion first makes
-/// readback reliable. Completes with false if the GPU reports a failure, and
-/// throws a [TimeoutException] after [timeout].
-Future<bool> submitAndWait(
-  gpu.CommandBuffer commandBuffer, {
-  Duration timeout = const Duration(seconds: 5),
-}) {
-  final done = Completer<bool>();
-  commandBuffer.submit(completionCallback: done.complete);
-  return done.future.timeout(timeout);
-}
+import '../gpu/read_back.dart';
 
 /// RGBA8 pixels read back from an image.
 final class RgbaPixels {
@@ -63,17 +33,14 @@ final class RgbaPixels {
   );
 }
 
-/// Reads [image] back as RGBA8.
+/// Reads [image] back as RGBA8, on Android's OpenGL ES too, where reading a
+/// GPU texture's image straight away gives zeros.
 Future<RgbaPixels> readPixels(ui.Image image) async {
-  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final data = await readImage(image);
   if (data == null) {
     throw StateError('Could not read the image back.');
   }
-  return RgbaPixels(
-    image.width,
-    image.height,
-    data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-  );
+  return RgbaPixels(image.width, image.height, data);
 }
 
 /// Whether every channel of [actual] is within [tolerance] of [expected].

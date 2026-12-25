@@ -5,8 +5,8 @@
 //   internal: each of its public declarations is `@internal`;
 // - only a folder's barrel or a public library exports, and a barrel only
 //   its own folder; a library that holds parts is not a barrel;
-// - only the gpu barrel exports conditionally (the Flutter GPU backend, on
-//   native platforms only);
+// - only the gpu barrel (the device for each platform) and the testing one
+//   (its probe of that device) export conditionally;
 // - no file imports a barrel that leads back to it;
 // - no import loop crosses from one feature (a top-level folder of lib/src)
 //   to another, and no feature imports one in a layer above its own.
@@ -43,9 +43,10 @@ const _layers = [
   ['renderer'],
 ];
 
-/// The one library that may export conditionally: the gpu barrel picks the
-/// Flutter GPU backend where dart:ffi exists.
-const _conditionalExporter = 'src/gpu/gpu.dart';
+/// The libraries that may export conditionally: the gpu barrel picks the
+/// WebGL 2 backend on the web and the Flutter GPU one where dart:ffi exists,
+/// and the testing one how a test asks for either.
+const _conditionalExporters = ['src/gpu/gpu.dart', 'src/testing/testing.dart'];
 
 final _directive = RegExp(
   r'^[ \t]*(import|export|part[ \t]+of|part)\b([^;]*);',
@@ -341,18 +342,15 @@ void main() {
     expect(problems, isEmpty);
   });
 
-  test('only the gpu barrel exports conditionally', () {
+  test('only the gpu and testing barrels export conditionally', () {
     final conditional = RegExp(
       r'^[ \t]*export\b[^;]*\bif[ \t]*\(',
       multiLine: true,
     );
     expect([
       for (final file in files.values)
-        if (conditional.hasMatch(file.text) &&
-            file.path != _conditionalExporter)
-          file.path,
-    ], isEmpty);
-    expect(conditional.hasMatch(files[_conditionalExporter]!.text), isTrue);
+        if (conditional.hasMatch(file.text)) file.path,
+    ], unorderedEquals(_conditionalExporters));
   });
 
   final features = _featureEdges(files);

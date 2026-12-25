@@ -4,8 +4,8 @@
 //
 // The runners turn Flutter GPU on (windows/runner/main.cpp,
 // linux/runner/my_application.cc, the Android manifest, the Info.plists).
-// Where it is not available (the web, Android without Vulkan) a note says
-// why nothing is drawn.
+// The web draws with WebGL 2. Where there is nothing to draw with (a browser
+// without it, Android with neither Vulkan nor OpenGL ES 3) a note says why.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -164,7 +164,7 @@ class DemoApp extends StatefulWidget {
     this.unsupportedReason,
   });
 
-  /// What draws, or null where Flutter GPU can't.
+  /// What draws, or null where nothing can.
   final Renderer3D? renderer;
 
   /// What is drawn; null without a renderer.

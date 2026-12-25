@@ -1,17 +1,20 @@
 /// The GPU layer: a [GpuDevice] the renderer draws with, its formats and
 /// capabilities, render-target reuse and draw sort keys; the Flutter GPU
-/// backend and a null backend that records commands.
+/// backend, the WebGL 2 one for the web, and a null backend that records
+/// commands.
 ///
-/// Internal to the folder: `frame_arenas.dart` and
-/// `shader_bundle_loader.dart` (the Flutter GPU backend's helpers).
+/// Internal to the folder: `frame_arenas.dart`, `shader_bundle_loader.dart`
+/// (the Flutter GPU backend's helper) and `shader_bundle_file.dart` (the
+/// WebGL 2 one's).
 library;
 
 export 'backends/null_gpu_device.dart';
 export 'clip_fixup.dart';
-// The device for this platform: Flutter GPU on native platforms, nothing on
-// the web (importing flutter_gpu breaks a web build, so the backend is only
-// reachable where dart:ffi exists).
+// The device for this platform: WebGL 2 on the web, Flutter GPU on native
+// platforms (importing flutter_gpu breaks a web build, so that backend is
+// only reachable where dart:ffi exists).
 export 'create_gpu_device_stub.dart'
+    if (dart.library.js_interop) 'backends/webgl_gpu_device.dart'
     if (dart.library.ffi) 'backends/flutter_gpu_device.dart'
     show createGpuDevice;
 export 'gpu_caps.dart';

@@ -14,12 +14,18 @@ import '../gpu_caps.dart';
 import '../gpu_device.dart';
 import '../gpu_formats.dart';
 import '../frame_arenas.dart';
+import '../gl_context_gate.dart';
 import '../shader_bundle_loader.dart';
+import 'android_gles.dart';
 
 /// Creates the Flutter GPU device, or returns null and calls [onUnsupported]
 /// with the reason when Flutter GPU can't be used here: Impeller or Flutter
-/// GPU is off, or the device is on Android's OpenGL ES fallback, where
-/// draws can hang (flutter/flutter#177873).
+/// GPU is off, or Android runs OpenGL ES on a device it can't draw 3D on:
+/// one without OpenGL ES 3, or one of the few where Flutter gives its
+/// context up between frames.
+///
+/// On Android it draws with Vulkan where Flutter does, and with OpenGL ES 3
+/// on the other devices ([GpuCaps.api] says which).
 GpuDevice? createGpuDevice({void Function(String reason)? onUnsupported}) {
   final gpu.GpuContext context;
   try {
@@ -28,20 +34,40 @@ GpuDevice? createGpuDevice({void Function(String reason)? onUnsupported}) {
     onUnsupported?.call('$e');
     return null;
   }
-  // On Android, Vulkan renders into mip levels and OpenGL ES does not.
-  if (Platform.isAndroid && !context.doesSupportFramebufferRenderMipmap) {
-    onUnsupported?.call(
-      'This device runs Impeller on OpenGL ES (no Vulkan); Flutter GPU draws '
-      'can hang there, so 3D is turned off.',
-    );
-    return null;
+  if (Platform.isAndroid && _apiOf(context) == GpuApi.openGles) {
+    // Every OpenGL ES 3 device samples ETC2, and no older one does.
+    if (!context.supportsTextureCompression(
+      gpu.TextureCompressionFamily.etc2,
+    )) {
+      onUnsupported?.call(
+        'This device has no Vulkan and only OpenGL ES 2; 3D needs OpenGL '
+        'ES 3.',
+      );
+      return null;
+    }
+    if (dropsContextBetweenFrames()) {
+      onUnsupported?.call(
+        'Flutter gives its OpenGL ES context up between frames on this '
+        'device, where Flutter GPU draws would hang, so 3D is turned off.',
+      );
+      return null;
+    }
   }
   return FlutterGpuDevice._(context);
 }
 
+/// The API under [context]. Flutter GPU doesn't name it, but only its
+/// OpenGL ES backend can't render into a mip level.
+GpuApi _apiOf(gpu.GpuContext context) =>
+    !context.doesSupportFramebufferRenderMipmap
+    ? GpuApi.openGles
+    : Platform.isIOS || Platform.isMacOS
+    ? GpuApi.metal
+    : GpuApi.vulkan;
+
 /// [GpuDevice] on Flutter GPU; [createGpuDevice] makes one.
 @internal
-final class FlutterGpuDevice implements GpuDevice {
+final class FlutterGpuDevice implements GatedGpuDevice {
   FlutterGpuDevice._(this._context) : caps = _capsOf(_context) {
     _frames = FrameArenas<gpu.DeviceBuffer>(
       alignment: _context.minimumUniformByteAlignment,
@@ -69,8 +95,15 @@ final class FlutterGpuDevice implements GpuDevice {
   @override
   final GpuCaps caps;
 
+  // Windows' and Linux's raster threads keep their OpenGL ES context.
+  @override
+  GlContextGate? get gate => Platform.isAndroid && caps.api == GpuApi.openGles
+      ? GlContextGate.shared
+      : null;
+
   static GpuCaps _capsOf(gpu.GpuContext c) => GpuCaps(
     backend: 'flutter_gpu',
+    api: _apiOf(c),
     colorFormat: _fromPixelFormat(c.defaultColorFormat) ?? GpuFormat.rgba8,
     depthFormat:
         _fromPixelFormat(c.defaultDepthStencilFormat) ??

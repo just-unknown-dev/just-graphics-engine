@@ -6,9 +6,9 @@ import 'gpu_formats.dart';
 
 /// A GPU the renderer draws with.
 ///
-/// This is the only layer that knows a GPU API. Today the backend is
-/// Flutter GPU (`flutter_gpu`); a WebGL2 backend can implement the same
-/// interface later. A null backend records commands for unit tests.
+/// This is the only layer that knows a GPU API. The backends are Flutter
+/// GPU (`flutter_gpu`) and, on the web, WebGL 2. A null backend records
+/// commands for unit tests.
 ///
 /// Objects it hands out are released when they become unreachable; there is
 /// nothing to destroy explicitly.

@@ -16,16 +16,16 @@ See `example/` for models, walking characters, lights, shadows and a sky, drawn 
 
 ## Platform support
 
-`flutter_gpu` needs the Impeller renderer and an opt-in switch on every platform.
+On native platforms the package draws with `flutter_gpu`, which needs the Impeller renderer and an opt-in switch on each of them. On the web it draws with WebGL 2, and there is nothing to switch on.
 
 | Platform | Status |
 |---|---|
 | Windows | Supported (Impeller on OpenGL ES over ANGLE). Release builds and `flutter test` both render. |
 | Linux | Expected to work the same way as Windows (Impeller on OpenGL ES); **untested**. |
-| Android | Supported on the **Vulkan** backend only. On devices without Vulkan, Impeller falls back to OpenGL ES, where Flutter GPU draws can hang ([flutter/flutter#177873](https://github.com/flutter/flutter/issues/177873)); treat those devices as unsupported. |
+| Android | Supported on **Vulkan**, and on **OpenGL ES 3** on the devices Impeller doesn't run Vulkan on (`renderer.device.caps.api` says which). OpenGL ES is verified on an emulator only, **not yet on a phone**. Not supported: devices with only OpenGL ES 2, and MediaTek MT6762 and MT6765 devices on Android 10 or older. |
 | iOS | Expected to work (Impeller on Metal); **untested** (no Apple hardware). |
 | macOS | Expected to work (Impeller on Metal); **untested** (no Apple hardware). |
-| Web | No 3D drawing: Flutter GPU is not available on the web. Web builds (JavaScript and WebAssembly) still compile and run, and `Scene3DView` shows a short note where the 3D image would be. |
+| Web | Supported on **WebGL 2**, in JavaScript and WebAssembly builds, with the same shaders and the same picture. Verified in Chrome on Windows; **untested** in Firefox and Safari and on phones. A browser without WebGL 2 or `OffscreenCanvas` shows a short note where the 3D image would be. |
 
 On unsupported platforms `Renderer3D.tryCreate` (and `createGpuDevice` beneath it) returns null and reports why, so the rest of the app runs as usual.
 
@@ -71,7 +71,7 @@ fl_dart_project_set_enable_flutter_gpu(project, TRUE);
 
 ### Android
 
-Force the Vulkan backend. Add to your app's `android/app/src/main/AndroidManifest.xml`, inside `<application>`:
+Turn Impeller and Flutter GPU on, and prefer Vulkan. Add to your app's `android/app/src/main/AndroidManifest.xml`, inside `<application>`:
 
 ```xml
 <meta-data
@@ -85,7 +85,9 @@ Force the Vulkan backend. Add to your app's `android/app/src/main/AndroidManifes
     android:value="vulkan" />
 ```
 
-Devices (and emulators) without Vulkan still fall back to OpenGL ES. `createGpuDevice` detects that and returns null with the reason, so the app runs without the 3D view instead of hanging.
+Devices (and emulators) without Vulkan fall back to OpenGL ES, and draw the same picture with it. There, `Renderer3D.tryCreate` waits until Flutter can draw, and `render` draws nothing while the app is in the background (`isBusy` is true then); `Scene3DView` takes care of both. Shadows, soft particles and projected decals are left out on a device that can't draw into float textures, and the scene is then lit in 8 bits.
+
+To try OpenGL ES on a device that has Vulkan, set the backend to `opengles` in a debug or profile build. A release build ignores that entry and picks for itself.
 
 ### iOS / macOS
 
@@ -99,7 +101,7 @@ GPU tests are tagged `gpu` and skip themselves when Flutter GPU is not enabled, 
 flutter test --enable-impeller --enable-flutter-gpu --tags gpu
 ```
 
-Wait for submitted work before reading pixels back: reading an image straight after a flutter_gpu `CommandBuffer.submit()` can return empty pixels on the OpenGL ES backend. `submitAndWait` in `testing.dart` waits for a raw command buffer; `GpuCommands.submit()` already completes only once the GPU is done.
+Wait for submitted work before reading pixels back: reading an image straight after a flutter_gpu `CommandBuffer.submit()` can return empty pixels on the OpenGL ES backend. `submitAndWait` in `testing.dart` waits for a raw command buffer; `GpuCommands.submit()` already completes only once the GPU is done. On Android's OpenGL ES that is not enough: `Image.toByteData()` on a texture's own image gives zeros there, so read it with `readPixels` (`testing.dart`), which goes through a picture.
 
 ## Usage
 
@@ -195,7 +197,7 @@ just_game_engine (2.0.0 and later) draws its 3D scenes with this package: give t
 - **Look:** image-based light from the gradient sky or an `.hdr` skybox (prefiltered reflections, spherical-harmonic ambient), fog, bloom, FXAA; `DynamicResolution` for the caller's render scale.
 - **Not yet:** files that require Draco, meshopt or KTX2 textures (refused with a message saying so), compressed cooked textures (ETC2/ASTC), morph targets, a second UV set and more than four joint influences per vertex (the last two load with a warning in `ModelData.warnings`).
 - **Phones:** every draw call costs tens of microseconds on Android's Vulkan driver (about 40 us for a bare draw and 60 for a lit one on a Pixel 8), so keep a mobile scene to roughly 100 draws: instancing merges copies of one mesh and material, and `renderer.stats.drawCalls` counts them.
-- **Web:** no 3D drawing (see Platform support).
+- **Web:** a browser may take the WebGL context away (a phone short of memory, a graphics driver restarted). Drawing stops there; it takes a new `Renderer3D`, and the models uploaded to it again, to go on.
 
 ## Credits
 

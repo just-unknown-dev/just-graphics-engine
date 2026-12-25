@@ -172,7 +172,10 @@ void main() {
     await draw(probe, camera(Vector3(0, -1.5, -6), Vector3(0, -1.5, 0)));
     expect(slot.error, isNull);
     expect(slot.impostor, isNotNull);
-    expect(slot.impostor!.albedo.desc.mipLevels, greaterThan(1));
+    // elsewhere (a phone with OpenGL ES) its smaller levels come later
+    if (renderer.device.caps.renderToMipLevel) {
+      expect(slot.impostor!.albedo.desc.mipLevels, greaterThan(1));
+    }
   }, skip: skip);
 
   test('a card looks like the model from where it is seen', () async {
@@ -209,7 +212,10 @@ void main() {
     final slot = slotFor(pixels: 32);
     final view = camera(Vector3(0, -1.5, -14), Vector3(0, -1.5, 0));
     await draw(scene(slot, impostor: false), view);
-    expect(slot.impostor!.albedo.desc.mipLevels, 1, reason: 'drawn: its full size only');
+    // (a browser may have made the smaller levels by now)
+    if (slot.revision < 2) {
+      expect(slot.impostor!.albedo.desc.mipLevels, 1, reason: 'drawn: its full size only');
+    }
     for (var i = 0; i < 100 && slot.revision < 2; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }

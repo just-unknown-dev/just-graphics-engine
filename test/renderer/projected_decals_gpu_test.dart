@@ -11,6 +11,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_dart/just_dart.dart';
 import 'package:just_graphics_engine/assets.dart';
@@ -104,7 +105,7 @@ void main() {
     final wallOut = at(1.6, 0.2, 5);
     // The shelf's top in the box, edge on to the decal.
     final shelfTop = at(0, 0.5, 3.6);
-    final saveTo = Platform.environment['DECAL_SHOTS'];
+    final saveTo = kIsWeb ? null : Platform.environment['DECAL_SHOTS'];
     if (saveTo != null) {
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
       File('$saveTo/projected_wall.png')

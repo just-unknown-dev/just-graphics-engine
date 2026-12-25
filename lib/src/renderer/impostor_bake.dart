@@ -206,11 +206,9 @@ extension _Impostors on Renderer3D {
     int levels,
   ) async {
     Future<Uint8List> read(GpuTexture texture) async {
-      final image = texture.toImage();
-      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      image.dispose();
-      if (data == null) throw StateError('an impostor read back empty');
-      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final pixels = await readBack(texture);
+      if (pixels == null) throw StateError('an impostor read back empty');
+      return pixels;
     }
 
     final size = made.albedo.desc.width;

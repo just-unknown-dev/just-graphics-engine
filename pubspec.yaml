@@ -11,8 +11,7 @@ topics:
   - gamedev
   - flutter-gpu
 
-# Flutter GPU draws on the five native platforms. On the web the package
-# loads and runs, and Scene3DView shows a note in place of the 3D view.
+# Flutter GPU draws on the five native platforms, WebGL 2 on the web.
 # Declared because pub.dev's platform detection can't see past flutter_gpu,
 # which imports dart:nativewrappers (not on its list for Flutter apps).
 platforms:
@@ -60,7 +59,7 @@ flutter:
   #
   # The published package carries a copy (see .pubignore), so the asset is
   # there before the hook first runs; the hook rebuilds it with the app's
-  # Flutter SDK. The web has no Flutter GPU, so web builds leave it out.
+  # Flutter SDK. The web's WebGL 2 backend reads its shaders from it too.
   assets:
     - path: build/shaderbundles/core.shaderbundle
-      platforms: [android, ios, linux, macos, windows]
+      platforms: [android, ios, linux, macos, windows, web]

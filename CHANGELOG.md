@@ -1,3 +1,26 @@
+## Unreleased
+
+3D on the web, and on Android's OpenGL ES for the devices Impeller doesn't run Vulkan on.
+
+### Added
+
+* The web draws 3D, with WebGL 2: `createGpuDevice` gives a WebGL 2 device there, in JavaScript and WebAssembly builds, and everything above it (`Renderer3D`, `Scene3DView`) draws as it does natively, with the same shaders. There is nothing to turn on. Verified in Chrome on Windows; not yet in Firefox, Safari or on a phone. Until now a web build showed a note instead.
+* Android's OpenGL ES 3 draws 3D, with the same shaders and the same picture as Vulkan. Until now `createGpuDevice` refused it, because the first draw could hang the app: the renderer now waits until Flutter's raster thread holds its OpenGL ES context, and draws nothing while the app is in the background. Verified on an emulator, not yet on a phone. Still refused, with the reason: devices with only OpenGL ES 2, and MediaTek MT6762 and MT6765 devices on Android 10 or older.
+* `GpuCaps.api` (`GpuApi`: `vulkan`, `openGles`, `metal`, `webGl2` or `none`): what a device draws with.
+* The example takes `-P impellerBackend=opengles`, to try OpenGL ES on a device that has Vulkan.
+* `testing.dart` loads on the web, without `submitAndWait`; the example's `integration_test/web_gpu_tests.dart` runs the package's GPU tests in a browser.
+
+### Changed
+
+* Tested on Flutter 3.50.4 as well as 3.47.9.
+* Web builds carry the shader bundle (700 KB before compression).
+* On Android's OpenGL ES, `Renderer3D.create` tries the float formats it draws into. Without `rgba16f` the scene is drawn straight to 8 bits; without `r32f` there are no shadows, soft particles or projected decals.
+* On Android's OpenGL ES, `Renderer3D.isBusy` is also true, and `render` completes with false, while Flutter can't draw.
+
+### Fixed
+
+* `readPixels` (`testing.dart`), an impostor's smaller levels and the start-up check of sRGB decoding read a texture back as zeros on Android's OpenGL ES.
+
 ## 0.2.0
 
 Skeletons for just_game_engine's rigs, retargeting, bone masks and IK: a model's node tree as arrays, clips a model can take from elsewhere, and poses worked out from a node down. And morph targets — face shapes — loaded, played and drawn.

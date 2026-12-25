@@ -17,7 +17,7 @@ How `just_graphics_engine` is put together, and what was learnt building it. For
 
 The package depends on no game engine (a test checks): just_game_engine builds its 3D on it.
 
-Everything above `gpu.dart` loads on the web: flutter_gpu is reached only through a conditional export, so a web build compiles and simply has no device. `test/import_boundary_test.dart` follows the web branch of every public library except the test-only `testing.dart`, and fails if it reaches flutter_gpu.
+Every public library loads on the web: flutter_gpu is reached only through a conditional export, whose web branch is the WebGL 2 device. `test/import_boundary_test.dart` follows the web branch of each and fails if it reaches flutter_gpu, and the native branch and fails if it reaches the browser's libraries.
 
 ## Layout
 
@@ -34,16 +34,18 @@ Layers, bottom to top: `assets`, `gpu` and `testing` (no imports between them: m
 
 ## The GPU layer (`lib/gpu.dart`)
 
-Everything above this layer talks to `GpuDevice` (`lib/src/gpu/gpu_device.dart`) and never to `flutter_gpu`. That keeps the renderer web-safe (importing flutter_gpu breaks a web build), absorbs flutter_gpu's API churn in one folder, and leaves room for a WebGL2 backend later.
+Everything above this layer talks to `GpuDevice` (`lib/src/gpu/gpu_device.dart`) and never to `flutter_gpu`. That keeps the renderer web-safe (importing flutter_gpu breaks a web build), absorbs flutter_gpu's API churn in one folder, and lets the web draw with WebGL 2 behind the same interface.
 
 | File | What it is |
 |---|---|
 | `gpu_device.dart` | The interfaces: device, buffers, textures, shaders and uniform blocks, pipelines, commands, passes, surfaces. |
 | `gpu_formats.dart`, `gpu_caps.dart` | Our own enums (formats, load/store, compare, cull, blend presets, samplers, vertex layouts) and the device's measured capabilities. |
-| `gpu.dart` (the barrel), `create_gpu_device_stub.dart` | `createGpuDevice()`: the barrel exports Flutter GPU's where `dart.library.ffi` exists, and the stub's null (with a reason) on the web. On Android it also returns null on the OpenGL ES fallback, where draws can hang. |
+| `gpu.dart` (the barrel), `create_gpu_device_stub.dart` | `createGpuDevice()`: the barrel exports WebGL 2's where `dart.library.js_interop` exists, Flutter GPU's where `dart.library.ffi` does, and the stub's null (with a reason) where neither does. On Android it also returns null on the few OpenGL ES devices 3D can't run on (see "Android: OpenGL ES" below). |
 | `backends/flutter_gpu_device.dart` | The Flutter GPU device. Only it and `shader_bundle_loader.dart` (which it uses) import flutter_gpu, apart from `testing.dart`'s helpers; only it imports `dart:io`. It caches each shader bundle once per device. |
+| `backends/webgl_gpu_device.dart`, `backends/webgl_bindings.dart` | The WebGL 2 device for the web, and the browser calls it makes (see "Web: WebGL 2" below). |
+| `shader_bundle_file.dart` | Reads the shader bundle without Flutter GPU, for the WebGL 2 device: each shader's GLSL ES 3.00 source with its inputs, uniform blocks and samplers. Plain Dart, tested on the VM. |
 | `backends/null_gpu_device.dart` | `NullGpuDevice`: records commands instead of drawing, for renderer unit tests; with `record: false` it keeps no log, for a headless session. |
-| `frame_arenas.dart` | Where the Flutter GPU device keeps frame data (see Frames). |
+| `frame_arenas.dart` | Where the devices keep frame data (see Frames). |
 | `pipeline_set.dart` | Creates the renderer's fixed pipelines up front; pipeline creation is synchronous and can stall a frame. |
 | `render_target_pool.dart` | Reuses depth, MSAA and post-processing targets frame to frame. |
 | `sort_key.dart` | 52-bit draw keys, built with multiplication so they stay exact on the web. |
@@ -65,11 +67,11 @@ Rules the layer follows:
 flutter test --enable-impeller --enable-flutter-gpu --tags gpu
 ```
 
-Under `flutter test`, Impeller runs a **different backend** from a Windows app (it reports bgra8, d32fS8 depth and render-to-mip support, which points to Vulkan, not the app's OpenGL ES over ANGLE). So check on the real backend too: the example's `integration_test/demo_test.dart` draws in a Windows window (`flutter test integration_test -d windows`, with `set_enable_flutter_gpu(true)` in the runner).
+Under `flutter test`, Impeller runs a **different backend** from a Windows app (it reports bgra8, d32fS8 depth and render-to-mip support, which points to Vulkan, not the app's OpenGL ES over ANGLE). And in a browser with `example/integration_test/web_gpu_tests.dart`, an app that runs every one of them (CONTRIBUTING, "Running the Tests"). So check on the real backend too: the example's `integration_test/demo_test.dart` draws in a Windows window (`flutter test integration_test -d windows`, with `set_enable_flutter_gpu(true)` in the runner).
 
 ## The shader build pipeline
 
-Shaders are GLSL (`shaders/core/`). `hook/build.dart` runs at app build time and calls `flutter_gpu_shaders`' `buildShaderBundleJson` with `core.shaderbundle.json`, which maps shader names to files; `impellerc` compiles them into `build/shaderbundles/core.shaderbundle`, listed under `flutter: assets:` for every platform but the web. Editing a shader and rebuilding recompiles the bundle.
+Shaders are GLSL (`shaders/core/`). `hook/build.dart` runs at app build time and calls `flutter_gpu_shaders`' `buildShaderBundleJson` with `core.shaderbundle.json`, which maps shader names to files; `impellerc` compiles them into `build/shaderbundles/core.shaderbundle`, listed under `flutter: assets:` for every platform. On the web `shader_bundle_file.dart` reads it, so there is no second set of shaders. Editing a shader and rebuilding recompiles the bundle.
 
 - **Shipped copy.** The published package carries a compiled bundle (`.pubignore` lets it through), so the asset exists before the hook first runs in an app and pub.dev's analysis finds it. The hook still rebuilds it with the app's own Flutter SDK, because a bundle only suits the `impellerc` that made it. Run `flutter test` before publishing so the copy is current.
 
@@ -205,15 +207,21 @@ just_game_engine's 3D (`package:just_game_engine/just_game_engine_3d.dart`) draw
 
 `flutter_gpu` requires Impeller, and Impeller's platform support is uneven. See `README.md` for the user-facing support table; the rest of this section is the *why*, for anyone debugging a new platform.
 
-### Android: OpenGL ES backend hangs on `draw()`
+### Android: OpenGL ES, and when it may be drawn with
 
-Impeller on Android prefers Vulkan and falls back to OpenGL ES on devices without it. The GLES backend is known to be substantially less mature for `flutter_gpu` specifically — see [flutter/flutter#177873](https://github.com/flutter/flutter/issues/177873) and [flutter/flutter#179268](https://github.com/flutter/flutter/issues/179268).
+Impeller on Android prefers Vulkan and falls back to OpenGL ES on devices without it, or whose Vulkan it doesn't trust. In a release build it always picks for itself: the `ImpellerBackend` manifest entry counts in debug and profile builds only. Up to 0.2.0 this package refused OpenGL ES on Android, because the first `RenderPass.draw()` could hang the app for good.
 
-We hit this directly: on an Android emulator that fell back to GLES (logged as `Using the Impeller rendering backend (OpenGLES)`), `RenderPass.draw()` hung indefinitely — confirmed by instrumenting every step of the render call with `print()` and observing execution stop dead on the `draw()` call, reproducible even with the simplest possible shader (position-only, no per-vertex color, from this package's since-removed triangle prototype). It was not a timing issue (deferring the render past the first frame didn't help) and not shader-complexity related.
+**Why it hung** (found 2026-12-25 on Flutter 3.47.9, from the engine's source and an emulator). On OpenGL ES, Flutter GPU makes a pipeline when it is first drawn with: the UI thread posts the work to the raster thread and waits for it. The raster thread can only do it while its OpenGL ES context is current, and Android makes that context current with the app's window and takes it away with the window. So a first draw before the window is there (in `main`, or in the first post-frame callback, when that frame is not rasterized yet), or while the app is in the background, waits for ever. Shaders and timing have nothing to do with it, and Windows' and Linux's raster threads keep their context.
 
-**Fix:** force Vulkan explicitly via the `ImpellerBackend` manifest meta-data (see `README.md` → Getting started → Android). This is mandatory for this package to work reliably on Android — don't rely on Impeller's automatic Vulkan/GLES selection.
+**What we do.** Drawing one pixel with `Picture.toImage` makes the context current on the raster thread, window or not, and leaves it so. `GlContextGate` (`gl_context_gate.dart`) does that once at the start and again each time the app comes back; between, while the app is hidden, it is closed. `FlutterGpuDevice.gate` is that gate on Android's OpenGL ES and null everywhere else. `Renderer3D.create` waits for it; `Renderer3D.render` draws nothing while it is closed, and `isBusy` is true. Code that draws with a `GpuDevice` itself must wait for the first render, or do the same.
 
-The emulator hang reproduced again on 2026-10-09 (Flutter 3.47.6, x86_64 emulator without Vulkan): the manifest asks for Vulkan, Impeller still reports `OpenGLES`, and the first draw never completes. Such devices must be detected and treated as unsupported before anything is drawn. On Android, `gpuContext.doesSupportFramebufferRenderMipmap` is false on OpenGL ES and true on Vulkan, which is the check `createGpuDevice` makes.
+**What is still refused** (`createGpuDevice`): OpenGL ES 2, as the shaders are GLSL ES 3.00 (told by ETC2, which every ES 3 device samples and no older one does), and MediaTek MT6762 and MT6765 on Android 10 or older (`android_gles.dart`), where Flutter gives the context up after every frame, so that every new pipeline would hang.
+
+**What can't be asked.** Flutter GPU says every uncompressed format can be drawn into, whatever the driver can do. So on this backend `Renderer3D.create` draws grey through `rgba16f` and `r32f` targets and reads it back: without the first it draws straight to 8 bits, without the second it draws no shadows, soft particles or projected decals.
+
+**Reading back.** `Image.toByteData()` on a texture's own image reads in another OpenGL ES context, which gave zeros on Android even once the GPU was done. `readBack` and `readImage` (`read_back.dart`) read a picture the image is drawn into.
+
+**Verified** on an x86_64 emulator with OpenGL ES 3.1, in debug builds: every test tagged `gpu` passes, and the example draws the same colours as on Vulkan. Not verified on a phone: a driver that can't compile one of the shaders could still end the app there.
 
 ### Windows / Linux: Impeller on OpenGL ES (Flutter 3.47 and later; Linux untested)
 
@@ -221,9 +229,22 @@ Flutter 3.47 made Impeller the default renderer on Windows (OpenGL ES over ANGLE
 
 Verified on Windows 11 (Flutter 3.47.6): a release build renders skinned models, and `flutter test --enable-impeller --enable-flutter-gpu` renders headless, including this package's build-hook shader bundle.
 
-### Web: not supported, and the import itself breaks the build
+### Web: WebGL 2
 
-Flutter web renders through Skia (`canvaskit`/`skwasm`), not Impeller. Importing `package:flutter_gpu` anywhere in a web build's import graph fails both `flutter build web` and `flutter build web --wasm`, because it imports `dart:ffi` and `dart:nativewrappers`. So only the device backend imports it, behind the gpu barrel's conditional export: the renderer, the assets and `Scene3DView` load on the web, and `Renderer3D.tryCreate` gives null there. The example builds with both `flutter build web` and `flutter build web --wasm`.
+Flutter web renders through Skia (`canvaskit`/`skwasm`), not Impeller, and has no Flutter GPU (as of Flutter 3.50). `backends/webgl_gpu_device.dart` is the same `GpuDevice` over the browser's own WebGL 2:
+
+- **One context.** Browsers allow a page few WebGL contexts, so every device shares one, on an `OffscreenCanvas` the page never shows.
+- **The shaders are the bundle's.** `impellerc` writes GLSL ES 3.00 for OpenGL ES, which WebGL 2 takes as it is. Its vertex shaders multiply y by `_impeller_y_flip`; the device sets that to -1, so a texture's first row is the top of its picture, as in one uploaded. That turns every triangle's winding round, so front faces are named the other way.
+- **Recorded, then made.** A pass keeps its calls and makes them in `submit`. The frame's data is then uploaded in one go, and commands given up cost nothing.
+- **Index buffers apart.** WebGL refuses to use one buffer for indices and for anything else. A `GpuBuffer` makes a WebGL buffer for each use when a draw first needs it.
+- **Showing a frame.** The surface's texture is copied to the canvas, taken out as an `ImageBitmap` (no copy) and handed to Flutter as a `ui.Image`, all before `submit` returns, so the surface's texture is free for the next frame at once.
+- **When the GPU is done** is asked of a fence, once a millisecond; a page can't wait for one.
+- **Reading back** is `readPixels`, exact and at once (`ReadableGpuTexture`), where a native backend draws the texture's image and reads that.
+- **A lost context** stays lost: submissions complete with false, and nothing more is drawn. A new device makes a new context.
+
+Verified in Chrome 156 on Windows (ANGLE on Direct3D 11), JavaScript and WebAssembly: every test tagged `gpu` but `clear_test.dart` (which calls Flutter GPU itself) passes, and the example draws as `flutter test` does on Windows but for a step or two at a few edges. Debug builds ask WebGL for errors after every submission.
+
+**The import breaks the build.** Importing `package:flutter_gpu` anywhere in a web build's import graph fails both `flutter build web` and `flutter build web --wasm`, because it imports `dart:ffi` and `dart:nativewrappers`. So only the native device backend imports it, behind the gpu barrel's conditional export. The example builds with both `flutter build web` and `flutter build web --wasm`.
 
 ## Capabilities measured on 2026-10-09
 
@@ -242,11 +263,11 @@ Other findings:
 
 - **No multiple render targets on OpenGL ES.** Impeller's OpenGL ES render pass binds only colour attachment 0, so the renderer shades forward.
 - **Clip space:** +Y in clip space lands at the top of the rendered image (`test/gpu/device_test.dart` checks this).
-- **Readback:** reading an image back straight after `submit()` returned all zeros on Windows. Waiting for `submit(completionCallback:)` first fixes it.
+- **Readback:** reading an image back straight after `submit()` returned all zeros on Windows. Waiting for `submit(completionCallback:)` first fixes it. On Android's OpenGL ES the image must also be read through a picture (`read_back.dart`).
 - **Shader bundle keys:** an app that depends on this package sees its bundles under `packages/just_graphics_engine/build/shaderbundles/…`; the package's own tests run it as the root app, where the same asset has no `packages/` prefix. `loadShaderBundle` tries both.
 
 ## Debugging a hang or render failure
 
-1. Check that Impeller and Flutter GPU are on: `createGpuDevice` returns null with a reason otherwise. On Android, confirm logcat says `Using the Impeller rendering backend (Vulkan)`; OpenGL ES is refused.
+1. Check that Impeller and Flutter GPU are on: `createGpuDevice` returns null with a reason otherwise. On Android, logcat says which backend runs: `Using the Impeller rendering backend (Vulkan)` or `(OpenGLES)`. A hang in a first draw on OpenGL ES means something drew while `GlContextGate` was closed.
 2. Reproduce under `flutter test --enable-impeller --enable-flutter-gpu` and read stderr unfiltered: SwiftShader prints what it rejects before a crash.
 3. Bisect by turning renderer features off (sky, HDR, MSAA) one at a time, then reproduce the failing combination in a small test against `GpuDevice` directly. Remember that `bool.fromEnvironment` only sees `--dart-define` values when it is called as `const`.

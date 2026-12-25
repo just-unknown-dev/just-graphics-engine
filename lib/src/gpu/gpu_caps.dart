@@ -1,5 +1,24 @@
 import 'gpu_formats.dart';
 
+/// The graphics API under a [GpuDevice].
+enum GpuApi {
+  /// No GPU: a null device, which records commands.
+  none,
+
+  /// Vulkan: most Android devices, and `flutter test`.
+  vulkan,
+
+  /// OpenGL ES 3: Windows (through ANGLE), Linux, and the Android devices
+  /// where Flutter does not use Vulkan.
+  openGles,
+
+  /// Metal: iOS and macOS.
+  metal,
+
+  /// WebGL 2: the web.
+  webGl2,
+}
+
 /// What a [GpuDevice] can do. Read once when the device is created; the
 /// renderer chooses its paths (HDR, MSAA, skinning, compression) from it.
 final class GpuCaps {
@@ -16,10 +35,14 @@ final class GpuCaps {
     required this.compression,
     required this.hdrRenderTarget,
     required this.floatTextures,
+    this.api = GpuApi.none,
   });
 
-  /// Which backend: `flutter_gpu` or `null`.
+  /// Which backend: `flutter_gpu`, `webgl2` or `null`.
   final String backend;
+
+  /// The graphics API it draws with.
+  final GpuApi api;
 
   /// The format presentable surfaces use.
   final GpuFormat colorFormat;
@@ -70,7 +93,7 @@ final class GpuCaps {
 
   @override
   String toString() =>
-      'GpuCaps($backend, colour $colorFormat, depth $depthFormat, '
+      'GpuCaps($backend, ${api.name}, colour $colorFormat, depth $depthFormat, '
       'msaa $msaa, renderToMip $renderToMipLevel, manualMips $manualMipLevels, '
       'aniso $maxAnisotropy, uniform align $uniformAlignment, '
       'compression ${compression.map((c) => c.name).join('/')}, '

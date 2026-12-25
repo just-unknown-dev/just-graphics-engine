@@ -71,9 +71,9 @@ Flutter GPU needs the Impeller renderer and an opt-in switch. The tests take it 
 |----------|--------|--------|
 | Windows | `project.set_enable_flutter_gpu(true);` in `windows/runner/main.cpp` | Supported (OpenGL ES over ANGLE); release builds and `flutter test` both render |
 | Linux | `fl_dart_project_set_enable_flutter_gpu(project, TRUE);` in `linux/runner/my_application.cc` | Untested |
-| Android | The `EnableImpeller`, `EnableFlutterGPU` and `ImpellerBackend` (`vulkan`) meta-data in `android/app/src/main/AndroidManifest.xml` | Vulkan only: `createGpuDevice` refuses the OpenGL ES fallback, where draws can hang |
+| Android | The `EnableImpeller`, `EnableFlutterGPU` and `ImpellerBackend` (`vulkan`) meta-data in `android/app/src/main/AndroidManifest.xml` | Vulkan, and OpenGL ES 3 where Impeller falls back to it (`createGpuDevice` refuses the few devices that can't run it) |
 | iOS, macOS | `FLTEnableFlutterGPU` in `Info.plist` (and `FLTEnableImpeller` on macOS) | Untested |
-| Web | None: Flutter web does not run Impeller | No 3D, but builds must still compile |
+| Web | None needed: it draws with WebGL 2, not Flutter GPU | Verified in Chrome on Windows, JavaScript and WebAssembly |
 
 `flutter run --enable-flutter-gpu` also works, but only in debug builds. `example/` has every switch in place, so use it to try a change in a real window (`cd example`, then `flutter run -d windows`). Its models are made by `dart run tool/make_models.dart`.
 
@@ -104,8 +104,8 @@ The package is built in layers, each a library of its own. [ARCHITECTURE.md](ARC
 
 | Folder | Contents |
 |--------|----------|
-| `lib/src/gpu/` | barrel `gpu.dart` (public as `lib/gpu.dart`): `GpuDevice` and its buffers, textures, pipelines, passes and surfaces; `createGpuDevice`; `NullGpuDevice`, which records commands instead of drawing; `PipelineSet`, `RenderTargetPool`, `SortKey`, `UniformWriter`, `ClipFixup`; internal: `FrameArenas`, `loadShaderBundle` |
-| `lib/src/gpu/backends/` | `flutter_gpu_device.dart` (the backend over `package:flutter_gpu`, internal but for `createGpuDevice`) and `null_gpu_device.dart` |
+| `lib/src/gpu/` | barrel `gpu.dart` (public as `lib/gpu.dart`): `GpuDevice` and its buffers, textures, pipelines, passes and surfaces; `createGpuDevice`; `NullGpuDevice`, which records commands instead of drawing; `PipelineSet`, `RenderTargetPool`, `SortKey`, `UniformWriter`, `ClipFixup`; internal: `FrameArenas`, `loadShaderBundle`, `ShaderBundleFile` |
+| `lib/src/gpu/backends/` | `flutter_gpu_device.dart` (the backend over `package:flutter_gpu`), `webgl_gpu_device.dart` (the web's, over WebGL 2; both internal but for `createGpuDevice`) and `null_gpu_device.dart` |
 | `lib/src/assets/` | barrel `assets.dart`: glTF 2.0 into `ModelData` (`loadModelData`, `modelFilesOf`, `modelClipNamesOf`), image decoding and mips, `AnimationClip` and `Pose`, `EnvironmentMapData` and the Radiance HDR decoder, `ModelImportSettings`, `cookModel`, `cookStamp` and `CookedModel`, `Shape3DMesh` and `MeshBuilder`; internal: the glTF reader in `gltf/` |
 | `lib/src/renderer/` | barrel `renderer.dart`: `Renderer3D` (its passes in parts of `renderer_3d.dart`), `Render3DScene`, `Render3DView`, the lights, `ModelUploader`, `Skeleton`, `PosedModel`, sun shadows, `GpuEnvironmentMap`, `rendererNullShaders` and `Scene3DView`; internal: `renderer_3d_pipelines.dart` |
 | `lib/src/testing/` | barrel `testing.dart`: `gpuUnavailableReason`, `submitAndWait`, `readPixels`, `compareImages`, `GlbWriter` and the skinned fixtures (`skinnedBarGlb`, `jointChainGlb`, `mannequinGlb`); `lib/fixtures.dart` exports the pure-Dart fixtures alone, for tools |
@@ -117,8 +117,8 @@ The package is built in layers, each a library of its own. [ARCHITECTURE.md](ARC
 A few rules hold the package together. Keep them:
 
 - **One barrel per folder, layers in order.** Each folder of `lib/src/` has one barrel named after it, which exports the folder; nothing else exports but the public libraries. A file no barrel exports marks its public declarations `@internal`. `assets`, `gpu` and `testing` import none of each other; `renderer` imports `assets` and `gpu`. `test/library_layout_test.dart` checks it ([ARCHITECTURE.md](ARCHITECTURE.md), "Layout").
-- **Only the GPU layer touches Flutter GPU.** Everything above it talks to `GpuDevice`. Three files import `package:flutter_gpu`: `lib/src/gpu/backends/flutter_gpu_device.dart`, `lib/src/gpu/shader_bundle_loader.dart` and `lib/src/testing/gpu_test_harness.dart`. Importing it anywhere a web build reaches breaks `flutter build web`, with or without `--wasm`, so the backend is reached only through the `dart.library.ffi` branch of the gpu barrel's conditional export. Flutter GPU's API changes between Flutter releases, and this keeps the changes in one folder.
-- **No GPU is a normal case.** `createGpuDevice` returns null with a reason on the web, with Impeller off, and on Android's OpenGL ES fallback. `Renderer3D.tryCreate` then gives null, `Scene3DView` shows the reason, and the rest of the app runs as usual. Never throw because there is no GPU.
+- **Only the GPU layer touches Flutter GPU.** Everything above it talks to `GpuDevice`. Three files import `package:flutter_gpu`: `lib/src/gpu/backends/flutter_gpu_device.dart`, `lib/src/gpu/shader_bundle_loader.dart` and `lib/src/testing/flutter_gpu_probe.dart`. Importing it anywhere a web build reaches breaks `flutter build web`, with or without `--wasm`, so the backend is reached only through the `dart.library.ffi` branch of the gpu barrel's conditional export (the web's branch is the WebGL 2 backend, and only that one imports the browser's libraries). Flutter GPU's API changes between Flutter releases, and this keeps the changes in one folder.
+- **No GPU is a normal case.** `createGpuDevice` returns null with a reason in a browser without WebGL 2, with Impeller off, and on Android devices with neither Vulkan nor OpenGL ES 3. `Renderer3D.tryCreate` then gives null, `Scene3DView` shows the reason, and the rest of the app runs as usual. Never throw because there is no GPU.
 - **Assets are plain data.** Nothing under `lib/src/assets/` imports the GPU layer, the renderer or Flutter GPU, so models load (for their bounds and triangles) on every platform.
 - **No game engine.** The package never imports one; `just_game_engine` builds its 3D on it. `test/import_boundary_test.dart` checks.
 - **Model files carry a version.** `ModelImportSettings` (`<model>.import.json`) writes `formatVersion` 1 and refuses a newer one. `CookedModel` (`<model>.jmodel`) writes version 2 after its `JMDL` magic and reads only that: a cooked copy is a cache, so one of another version is not read (`isCooked` is false), the model file is loaded instead, and it is cooked again. A cooked copy carries a `cookStamp` of its file, every file that file refers to, its settings and `cookerVersion`, which is how a tool tells that it is stale. Change anything about cooking (how textures are decoded, what the file holds) and bump `cookerVersion`; change the layout and bump `CookedModel.version` too.
@@ -173,7 +173,16 @@ flutter test                               # the scene loads (no GPU needed)
 flutter test integration_test -d windows   # draws it; saves build/demo.png
 ```
 
-**The import boundary.** `test/import_boundary_test.dart` follows the web branch of `just_graphics_engine.dart`, `gpu.dart`, `assets.dart`, `renderer.dart` and `fixtures.dart`, and fails if any of them reaches `package:flutter_gpu`. It also checks that only the three files named above import it, that only the Flutter GPU backend imports `dart:io` and nothing in `lib/` imports `flutter_test`, that `fixtures.dart` reaches only `dart:` libraries, that the glTF reader and the other assets need no renderer, and that the package never imports a game engine.
+**A browser.** For a change to the WebGL 2 backend, the renderer or a shader, run the same tests in a browser. They are one app, which prints how they went to the browser's console:
+
+```bash
+cd example
+flutter build web -t integration_test/web_gpu_tests.dart           # or with --wasm
+```
+
+Serve `build/web` and open it. Add `--debug` to check WebGL for errors after every submission. A page needs to be in view: browsers hold hidden ones to a frame a second.
+
+**The import boundary.** `test/import_boundary_test.dart` follows the web branch of every public library, and fails if any of them reaches `package:flutter_gpu`; and the native branch, which must not reach the browser's libraries. It also checks that only the three files named above import it, that only the Flutter GPU backend imports `dart:io` and nothing in `lib/` imports `flutter_test`, that `fixtures.dart` reaches only `dart:` libraries, that the glTF reader and the other assets need no renderer, and that the package never imports a game engine.
 
 **The layout.** `test/library_layout_test.dart` checks the folders, barrels, `@internal` markers and layers (see the rules above).
 
@@ -185,7 +194,7 @@ flutter test integration_test -d windows   # draws it; saves build/demo.png
 
 - **Formatting.** Format the files you change with `dart format <files>`; `lib/` must stay fully formatted (pub.dev's score checks it).
 - **Analysis.** `flutter analyze` must report no issues at all: no errors, warnings or infos. The rules are in `analysis_options.yaml`: `flutter_lints` and `public_member_api_docs` (every public member has a doc comment), with `build/` excluded.
-- **Web and WebAssembly.** Every public library except `testing.dart` must compile for the web, to JavaScript and to WebAssembly: no `package:flutter_gpu` outside the three files named above, and no `dart:io` outside the Flutter GPU backend. The import boundary test checks both.
+- **Web and WebAssembly.** Every public library must compile for the web, to JavaScript and to WebAssembly: no `package:flutter_gpu` outside the three files named above, and no `dart:io` outside the Flutter GPU backend. The import boundary test checks both.
 - **Exact on the web.** On the web, Dart's `<<` and `|` work on 32 bits, so `SortKey` builds its 52-bit keys with multiplication and addition. Pack any new key the same way.
 - **Math.** The renderer uses `just_dart`'s math. `vector_math` is there only for Flutter GPU's own API.
 - **Little allocation per frame.** Call `beginFrame()` once per frame, and send per-frame data (uniforms, instance data) through `frameData()`. Reuse one `UniformWriter` per block and scratch lists and matrices kept on the renderer, rather than making new ones each frame; the views and pass descriptions a draw needs are what remains.

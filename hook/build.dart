@@ -11,7 +11,7 @@ void main(List<String> args) async {
       buildOutput: output,
       manifestFileName: 'core.shaderbundle.json',
       // GLSL ES 3.00 on OpenGL ES (Windows through ANGLE, Linux through
-      // EGL, WebGL2 later): skinning reads joint palettes with texelFetch.
+      // EGL) and WebGL 2: skinning reads joint palettes with texelFetch.
       glesLanguageVersion: 300,
     );
     // Included by the shaders: an edit to one builds them again.

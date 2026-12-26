@@ -71,6 +71,8 @@ void main() {
     );
     expect(cost.gpuMs, greaterThan(0));
     expect(cost.halfPixelsMs, isNotNull);
+    expect(cost.submitMs, inInclusiveRange(0, cost.gpuMs * 3));
+    expect(cost.noiseMs, greaterThanOrEqualTo(0));
     expect(
       {for (final p in cost.parts) p.name},
       containsAll(<String>[

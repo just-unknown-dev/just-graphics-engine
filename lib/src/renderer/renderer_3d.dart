@@ -685,6 +685,12 @@ final class Renderer3D {
   final List<GpuTexture> _spareLightData = [];
   int _inFlight = 0;
 
+  /// Where [render] leaves its frames instead of submitting them, each to be
+  /// submitted by the call, in order: so that the GPU's time on several can
+  /// be told from the time recording them took.
+  @internal
+  List<void Function()>? keptBack;
+
   /// Whether particles with a softness fade out before what is behind
   /// them. Soft particles cost a pass of their own: the frame's opaque
   /// draws and batches drawn again into a depth target (about as many draw
@@ -1007,7 +1013,14 @@ final class Renderer3D {
       ..begin('Submit');
     final Future<bool> done;
     try {
-      done = commands.submit(present: target);
+      final kept = keptBack;
+      if (kept == null) {
+        done = commands.submit(present: target);
+      } else {
+        final (list, frame, later) = (commands, target, Completer<bool>());
+        kept.add(() => later.complete(list.submit(present: frame)));
+        done = later.future;
+      }
     } finally {
       targets.endFrame(frame: frame);
     }

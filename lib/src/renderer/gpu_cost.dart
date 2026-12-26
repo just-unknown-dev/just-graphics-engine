@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import '../gpu/gpu_caps.dart';
 import 'render_3d_scene.dart';
 import 'render_3d_view.dart';
 import 'renderer_3d.dart';
@@ -26,6 +27,8 @@ final class GpuCostReport {
     required this.height,
     required this.gpuMs,
     required this.recordMs,
+    required this.submitMs,
+    required this.noiseMs,
     required this.parts,
     this.halfPixelsMs,
   });
@@ -33,8 +36,18 @@ final class GpuCostReport {
   /// The picture's size.
   final int width, height;
 
-  /// The whole picture's time on the GPU, a frame.
+  /// The whole picture's time on the GPU, a frame: from the first command
+  /// handed over to the last one done.
   final double gpuMs;
+
+  /// Of [gpuMs], the UI thread's time handing the commands over. Near all of
+  /// it, the graphics driver takes the time and not the GPU: fewer draw
+  /// calls help, fewer pixels don't.
+  final double submitMs;
+
+  /// How far off the [parts] may be, from what else the computer did: one
+  /// that costs less can't be told from nothing.
+  final double noiseMs;
 
   /// The UI thread's time working out what to draw, a frame.
   final double recordMs;
@@ -55,8 +68,10 @@ typedef _Part = (String name, void Function() Function() off);
 /// Finds what each part of [scene]'s picture from [view] costs the GPU: it
 /// is drawn over and over with everything as it is, then without each part
 /// that is on, and the differences are the parts' (graphics APIs offer no
-/// timers everywhere). [frames] pictures a run, [rounds] runs of each, of
-/// which the quickest counts.
+/// timers everywhere). The pictures of a run are recorded first and then
+/// given to the GPU together, so the time is its own: at most [frames] of
+/// them, and [rounds] runs of each part, of which the middle one counts.
+/// A slow GPU gets fewer of both, to be done in about [most].
 ///
 /// Takes a second or a few, on a surface of its own: nothing is shown, and
 /// everything is as it was afterwards. The scene must not change meanwhile,
@@ -68,88 +83,155 @@ Future<GpuCostReport> measureGpuCost(
   Render3DScene scene,
   Render3DView view, {
   int frames = 12,
-  int rounds = 3,
+  int rounds = 6,
+  Duration most = const Duration(seconds: 15),
   void Function(double done)? onProgress,
 }) async {
   final parts = _partsOf(renderer, scene, view);
   final surface = renderer.device.createSurface(view.width, view.height);
   final scale = view.sceneScale;
+  // Each picture of a run is one more texture of its size: 128 MB of them
+  // at most.
+  var count = math.max(
+    2,
+    math.min(frames, (128 << 20) ~/ (view.width * view.height * 4)),
+  );
+  // OpenGL ES says a frame is done once its commands are made, not drawn:
+  // there the picture is read back, which waits for it.
+  final readsBack = renderer.device.caps.api == GpuApi.openGles;
 
-  Future<void> settle() async {
+  Future<void> drawn() async {
+    if (!readsBack) return;
     final image = surface.image;
     if (image == null) return;
-    // Read back, so that all of it has really been drawn.
     await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     image.dispose();
   }
 
-  Future<({double gpu, double record})> run() async {
+  Future<_Took> run() async {
     // The first ones make their targets, and fill what is kept from frame
     // to frame.
     for (var i = 0; i < 3; i++) {
       await renderer.render(scene, view, surface);
     }
-    await settle();
-    final all = Stopwatch()..start(), record = Stopwatch();
-    for (var i = 0; i < frames; i++) {
-      record.start();
-      final done = renderer.render(scene, view, surface);
+    await drawn();
+    // What reading back takes by itself is no part of the picture.
+    final wait = Stopwatch()..start();
+    await drawn();
+    wait.stop();
+
+    final record = Stopwatch()..start();
+    final kept = renderer.keptBack = [];
+    final done = <Future<bool>>[];
+    try {
+      for (var i = 0; i < count; i++) {
+        done.add(renderer.render(scene, view, surface));
+      }
+    } finally {
+      renderer.keptBack = null;
       record.stop();
-      await done;
     }
-    await settle();
-    all.stop();
+    final gpu = Stopwatch()..start();
+    for (final submit in kept) {
+      submit();
+    }
+    final submitted = gpu.elapsedMicroseconds;
+    await Future.wait(done);
+    await drawn();
+    gpu.stop();
+    final us =
+        gpu.elapsedMicroseconds - (readsBack ? wait.elapsedMicroseconds : 0);
     return (
-      gpu:
-          math.max(0, all.elapsedMicroseconds - record.elapsedMicroseconds) /
-          1000 /
-          frames,
-      record: record.elapsedMicroseconds / 1000 / frames,
+      gpu: math.max(0, us) / 1000 / count,
+      record: record.elapsedMicroseconds / 1000 / count,
+      submit: submitted / 1000 / count,
     );
   }
 
-  const whole = '', half = '/2';
-  final names = [whole, half, for (final (name, _) in parts) name];
-  final best = <String, double>{};
-  var record = double.infinity, done = 0;
-  for (var round = 0; round < rounds; round++) {
-    for (final name in names) {
-      final ({double gpu, double record}) took;
-      switch (name) {
-        case whole:
-          took = await run();
-          record = math.min(record, took.record);
-        case half:
-          view.sceneScale = scale * math.sqrt1_2;
-          try {
-            took = await run();
-          } finally {
-            view.sceneScale = scale;
-          }
-        default:
-          final back = parts.firstWhere((p) => p.$1 == name).$2();
-          try {
-            took = await run();
-          } finally {
-            back();
-          }
-      }
-      best[name] = math.min(best[name] ?? double.infinity, took.gpu);
-      onProgress?.call(++done / (rounds * names.length));
+  Future<_Took> without(void Function() Function() off) async {
+    final back = off();
+    try {
+      return await run();
+    } finally {
+      back();
     }
   }
-  final total = best[whole]!;
+
+  final variants = <(String, void Function() Function())>[
+    if (renderer.hdr)
+      (
+        _half,
+        () {
+          view.sceneScale = scale * math.sqrt1_2;
+          return () => view.sceneScale = scale;
+        },
+      ),
+    ...parts,
+  ];
+  // Each beside the whole picture drawn just before and just after it:
+  // what else the computer does comes and goes, and the clocks change.
+  final wholes = <double>[], records = <double>[], submits = <double>[];
+  final saved = {for (final (name, _) in variants) name: <double>[]};
+  void whole(_Took took) {
+    wholes.add(took.gpu);
+    records.add(took.record);
+    submits.add(took.submit);
+  }
+
+  // A quick look first: a picture that takes long tells itself apart from
+  // the noise without many of them.
+  final fits = count;
+  count = 2;
+  final look = await run();
+  count = (40 / math.max(look.gpu, 0.01)).ceil().clamp(2, fits);
+  final took = Stopwatch()..start();
+  whole(await run());
+  final times = most.inMicroseconds ~/ math.max(took.elapsedMicroseconds, 1);
+  rounds = (times ~/ math.max(2 * variants.length, 1)).clamp(
+    math.min(rounds, 2),
+    rounds,
+  );
+  var done = 0;
+  for (var round = 0; round < rounds; round++) {
+    for (final (name, off) in variants) {
+      final took = await without(off);
+      whole(await run());
+      final around = (wholes[wholes.length - 2] + wholes.last) / 2;
+      saved[name]!.add(around - took.gpu);
+      onProgress?.call(++done / (rounds * variants.length));
+    }
+  }
+  final total = _middle(wholes);
+  final half = saved.remove(_half);
   return GpuCostReport(
     width: view.width,
     height: view.height,
     gpuMs: total,
-    recordMs: record,
-    halfPixelsMs: renderer.hdr ? best[half] : null,
+    recordMs: _middle(records),
+    submitMs: _middle(submits),
+    // How far one time is from the middle one, over what the middle of
+    // [rounds] of them evens out.
+    noiseMs:
+        _middle([for (final w in wholes) (w - total).abs()]) *
+        1.48 /
+        math.sqrt(rounds),
+    halfPixelsMs: half == null ? null : math.max(0, total - _middle(half)),
     parts: [
-      for (final (name, _) in parts)
-        GpuPartCost(name, math.max(0, total - best[name]!)),
+      for (final MapEntry(:key, :value) in saved.entries)
+        GpuPartCost(key, math.max(0, _middle(value))),
     ]..sort((a, b) => b.ms.compareTo(a.ms)),
   );
+}
+
+const String _half = '/2';
+
+typedef _Took = ({double gpu, double record, double submit});
+
+/// The middle of [values], or between the two there.
+double _middle(List<double> values) {
+  final sorted = List.of(values)..sort();
+  final at = sorted.length ~/ 2;
+  return sorted.length.isOdd ? sorted[at] : (sorted[at - 1] + sorted[at]) / 2;
 }
 
 /// The parts of [scene]'s picture that are on.

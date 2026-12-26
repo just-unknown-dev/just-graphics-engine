@@ -16,6 +16,10 @@
 * Point and spot lights cast shadows: `Punctual3DLight.castShadows`. The 16 brightest do, over 48 squares of one texture: a spot light takes one, a point light six. A square is drawn again only when something in it moves. `Renderer3D.lightShadows` (`LightShadowSettings`), `Punctual3DLight.shadowKey` and `shadowNear`, `stats.shadowedLights` and `shadowFaces`.
 * Sun shadows reach 200 m and more: `ShadowSettings.cascades` goes up to 4, and with 3 or 4 the far ones take turns (`farFrames`), so six times the distance costs about a millisecond more in a city.
 * `ShadowSettings.filter` (`ShadowFilter`): `quick` as before, `soft`, or `contact`, sharp where a shadow starts and softer further off.
+* Soft shade where surfaces meet: `Renderer3D.contactShade` (`ContactShadeSettings`), off by default.
+* Temporal anti-aliasing: `Renderer3D.temporal` (`TemporalSettings`), off by default. With `Render3DView.sceneScale` below 1 it draws the scene smaller and makes a full-size picture up. Set `Render3DView.cut` when the camera jumps, and call `Render3DScene.shiftOrigin` when you move a scene's origin.
+* `Renderer3D.post` and `Render3DView.post` (`PostSettings3D`): exposure that adapts, white balance, lift, gamma and gain, contrast, saturation, a lookup table, depth of field, motion blur, vignette and grain. All neutral by default. `PostSettings3D.blend` mixes two.
+* `Renderer3D.hdr`: whether the scene is drawn in high dynamic range, which the three above need. `stats.velocityDrawCalls`.
 * `GpuTextureDesc.kept`: a texture passes draw over, and `GpuPass.setRegion`: the part of the targets a pass draws in.
 * `GpuBufferView.part`: a piece of a view.
 * The example takes `-P impellerBackend=opengles`, to try OpenGL ES on a device that has Vulkan.
@@ -23,6 +27,8 @@
 
 ### Changed
 
+* Far surfaces close to each other no longer flicker: the scene's depth is a reversed 32-bit float where the device has one. A game's own passes over the scene must compare `greater` and clear depth to 0.
+* A blended draw leaves its target's alpha as it was (`GpuBlend`): the HDR picture's alpha now holds the scene's depth.
 * Tested on Flutter 3.50.4 as well as 3.47.9.
 * A draw costs the CPU less: a list's per-instance data is written once and handed out a draw's share at a time, and the lists are sorted by small numbers.
 * Web builds carry the shader bundle (700 KB before compression).

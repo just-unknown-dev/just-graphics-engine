@@ -23,7 +23,7 @@ void main() {
   mat4 model = mat4(model_0, model_1, model_2, model_3);
   vec4 clip = overlay.view_projection * (model * vec4(position, 1.0));
   // Pulled a hair towards the eye, so an edge wins over the face it bounds.
-  clip.z -= overlay.options.x * clip.w;
+  clip.z += overlay.options.x * clip.w;
   gl_Position = clip;
   v_color = overlay.color;
 }

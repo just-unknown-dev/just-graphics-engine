@@ -66,5 +66,5 @@ void main() {
     vec3 off = normalize(frame.camera_position.xyz - v_world);
     color = shade(base, n, off, 0.0, roughness, 1.0);
   }
-  frag_color = finish(color, 1.0);
+  frag_color = finish(color, surface_alpha());
 }

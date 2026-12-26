@@ -264,6 +264,7 @@ extension _ShadowPass on Renderer3D {
     int width,
     int height, {
     required double scale,
+    required Matrix4 view,
   }) {
     scale = scale.clamp(0.125, 1.0);
     final w = math.max(1, (width * scale).round());
@@ -314,7 +315,7 @@ extension _ShadowPass on Renderer3D {
     final pass = commands.beginPass(
       GpuRenderTargets([
         GpuColorTarget(map, clear: (Renderer3D._farDepth, 0, 0, 1)),
-      ], depth: GpuDepthTarget(_transientDepth(w, h))),
+      ], depth: GpuDepthTarget(_transientDepth(w, h), clearDepth: 0)),
     );
     _drawCasters(
       pass,
@@ -323,13 +324,14 @@ extension _ShadowPass on Renderer3D {
       casters,
       batches,
       shadow: false,
+      view: view,
     );
     return map;
   }
 
-  /// Draws [casters] and [batchCasters] into [pass], each fragment's clip z
-  /// through [viewProjection] in its red channel — a shadow map, or the
-  /// camera's depth ([shadow] false).
+  /// Draws [casters] and [batchCasters] into [pass], seen through
+  /// [viewProjection], each fragment's depth in its red channel: clip z in
+  /// a shadow map, or metres along [view] ([shadow] false, reversed depth).
   void _drawCasters(
     GpuPass pass,
     GpuTexture? joints,
@@ -337,14 +339,23 @@ extension _ShadowPass on Renderer3D {
     _DrawQueue casters,
     List<_BatchDraw> batchCasters, {
     required bool shadow,
+    Matrix4? view,
   }) {
     if (casters.isEmpty && batchCasters.isEmpty) return;
     final block = _pipelines[Renderer3DPipelines.shadow].uniformBlock(
       'Shadow',
     )!;
+    final row = (view ?? viewProjection).storage;
     final shadowUniforms = device.frameData(
       (_writers.of(block)
-            ..matrix4(block.offsetOf('light_view_projection')!, viewProjection))
+            ..matrix4(block.offsetOf('light_view_projection')!, viewProjection)
+            ..vec4(
+              block.offsetOf('depth')!,
+              row[2],
+              row[6],
+              row[10],
+              row[14],
+            ))
           .bytes,
     );
     void counted() {
@@ -376,7 +387,7 @@ extension _ShadowPass on Renderer3D {
       pass
         ..setPipeline(_shadowPipeline(skinned: skinned, masked: masked))
         ..setUniforms('Shadow', shadowUniforms)
-        ..setDepth()
+        ..setDepth(compare: shadow ? GpuCompare.less : GpuCompare.greater)
         ..setCull(GpuCull.none)
         ..setBlend(GpuBlend.off);
       if (skinned && !uniformSkins) {

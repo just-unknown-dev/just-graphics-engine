@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
@@ -143,6 +144,10 @@ final class MeshInstance {
   /// it is.
   LodGroup? lod;
 
+  /// Where it was drawn, while the renderer needs to know.
+  @internal
+  InstanceMotion? motion;
+
   /// What the renderer draws this frame (its primitive at the group's
   /// level); null: [primitive].
   @internal
@@ -280,8 +285,75 @@ final class MeshInstance {
   }
 }
 
+/// Where an instance was drawn, this frame and the one before.
+@internal
+final class InstanceMotion {
+  int _frame = -10;
+  int _revision = -1;
+
+  /// Its world matrix now.
+  final Matrix4 now = Matrix4.identity();
+
+  /// Its world matrix a frame ago.
+  final Matrix4 before = Matrix4.identity();
+
+  /// Whether they differ.
+  bool moved = false;
+
+  /// Takes down where [instance] is in frame [frame] (counted one by one;
+  /// more than once a frame is once).
+  void note(MeshInstance instance, int frame) {
+    if (frame == _frame) return;
+    final follows = frame == _frame + 1;
+    _frame = frame;
+    if (follows && _revision == instance.boundsRevision) {
+      if (moved) before.setFrom(now);
+      moved = false;
+      return;
+    }
+    _revision = instance.boundsRevision;
+    before.setFrom(follows ? now : instance.world);
+    now.setFrom(instance.world);
+    moved = follows && !_same(now, before);
+  }
+
+  static bool _same(Matrix4 a, Matrix4 b) {
+    final x = a.storage, y = b.storage;
+    for (var i = 0; i < 16; i++) {
+      if (x[i] != y[i]) return false;
+    }
+    return true;
+  }
+
+  /// About how far something [radius] metres across its middle moved.
+  double travel(double radius) {
+    final a = now.storage, b = before.storage;
+    var turned = 0.0, gone = 0.0;
+    for (var c = 0; c < 12; c += 4) {
+      for (var r = c; r < c + 3; r++) {
+        turned = math.max(turned, (a[r] - b[r]).abs());
+      }
+    }
+    for (var r = 12; r < 15; r++) {
+      gone = math.max(gone, (a[r] - b[r]).abs());
+    }
+    return gone + turned * radius;
+  }
+}
+
 /// Everything the renderer draws in one view.
 final class Render3DScene {
+  /// How far the world's origin has been moved in all ([shiftOrigin]).
+  final Vector3 origin = Vector3.zero();
+
+  /// The world's origin moved by [by]: every point is that much less from
+  /// now on. Moves [stills]; the rest is for whoever placed it. What a
+  /// view keeps from the frame before stays right.
+  void shiftOrigin(Vector3 by) {
+    stills.shift(by);
+    origin.add(by);
+  }
+
   /// Mesh instances that may move: gone through every frame.
   final List<MeshInstance> instances = [];
 

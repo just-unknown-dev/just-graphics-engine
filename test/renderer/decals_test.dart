@@ -169,7 +169,7 @@ void main() {
         final blendAt = log.indexOf('blend alpha');
         expect(blendAt, greaterThan(main.first), reason: 'after the wall');
         expect(
-          log.indexOf('depth test:true write:false less'),
+          log.indexOf('depth test:true write:false greater'),
           greaterThan(main.first),
           reason: 'depth not written',
         );

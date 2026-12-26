@@ -22,6 +22,7 @@ uniform ProjectedDecals {
   mat4 view_projection;          // already flipped for the GPU's clip space
   mat4 inverse_view_projection;  // the same, turned back
   vec4 options;                  // x: the fragment shader's (decoding its texture)
+  vec4 depth;                    // its dot with a point: metres along the view
 } decals;
 
 out vec4 v_clip;

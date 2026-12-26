@@ -18,12 +18,13 @@ uniform ProjectedDecals {
   mat4 view_projection;          // already flipped for the GPU's clip space
   mat4 inverse_view_projection;  // the same, turned back
   vec4 options;                  // x: 1 = the texture holds sRGB the GPU samples undecoded
+  vec4 depth;                    // its dot with a point: metres along the view
 } decals;
 
 #include "shaders/core/srgb.glsl"
 
 uniform sampler2D decal_texture;
-uniform sampler2D scene_depth;   // the clip z of what is drawn (r), 1e30 where nothing is
+uniform sampler2D scene_depth;   // metres along the view of what is drawn (r), 1e30 where nothing is
 
 out vec4 frag_color;
 
@@ -32,15 +33,13 @@ void main() {
   vec2 at = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
   float z = texture(scene_depth, at).r;
   if (z > 1e29) discard;
-  // The ray through this pixel, and the point on it whose clip z is what
-  // the scene drew there (clip z is linear along a ray).
-  vec4 p0 = decals.inverse_view_projection * vec4(ndc, 0.0, 1.0);
+  // The ray through this pixel, and the point on it as far along the view
+  // as what the scene drew there.
+  vec4 p0 = decals.inverse_view_projection * vec4(ndc, 1.0, 1.0);
   vec4 p1 = decals.inverse_view_projection * vec4(ndc, 0.5, 1.0);
   vec3 a = p0.xyz / p0.w;
   vec3 dir = p1.xyz / p1.w - a;
-  mat4 m = decals.view_projection;
-  vec4 row = vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
-  float s = (z - dot(row, vec4(a, 1.0))) / dot(row.xyz, dir);
+  float s = (z - dot(decals.depth, vec4(a, 1.0))) / dot(decals.depth.xyz, dir);
   vec3 world = a + dir * s;
   // Into the box (-0.5..0.5 each way).
   vec4 w = vec4(world, 1.0);

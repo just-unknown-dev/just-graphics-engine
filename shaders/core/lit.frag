@@ -94,10 +94,10 @@ void main() {
     vec4 w = max(v_color, vec4(0.0));
     float sum = w.r + w.g + w.b + w.a;
     w = sum > 1e-4 ? w / sum : vec4(1.0, 0.0, 0.0, 0.0);
-    vec4 l0 = texture(base_color_texture, p * material.layers.x);
-    vec4 l1 = texture(metallic_roughness_texture, p * material.layers.y);
-    vec4 l2 = texture(normal_texture, p * material.layers.z);
-    vec4 l3 = texture(occlusion_texture, p * material.layers.w);
+    vec4 l0 = texture(base_color_texture, p * material.layers.x, frame.look.y);
+    vec4 l1 = texture(metallic_roughness_texture, p * material.layers.y, frame.look.y);
+    vec4 l2 = texture(normal_texture, p * material.layers.z, frame.look.y);
+    vec4 l3 = texture(occlusion_texture, p * material.layers.w, frame.look.y);
     if (material.uv_rotation.y > 0.5) l0.rgb = srgb_to_linear(l0.rgb);
     if (material.uv_rotation.w > 0.5) {
       l1.rgb = srgb_to_linear(l1.rgb);
@@ -106,7 +106,7 @@ void main() {
     }
     base = (l0 * w.r + l1 * w.g + l2 * w.b + l3 * w.a) * material.base_color;
   } else {
-    vec4 t = texture(base_color_texture, uv);
+    vec4 t = texture(base_color_texture, uv, frame.look.y);
     if (material.uv_rotation.y > 0.5) t.rgb = srgb_to_linear(t.rgb);
     base = t * material.base_color * v_color;
   }
@@ -133,7 +133,7 @@ void main() {
       roughness = clamp(material.params.y, 0.089, 1.0);
       occlusion = 1.0;
     } else {
-      vec3 tangent_normal = texture(normal_texture, uv).xyz * 2.0 - 1.0;
+      vec3 tangent_normal = texture(normal_texture, uv, frame.look.y).xyz * 2.0 - 1.0;
       tangent_normal.xy *= material.params.z;
       mat3 tbn;
       if (dot(v_tangent.xyz, v_tangent.xyz) > 1e-8) {
@@ -145,21 +145,21 @@ void main() {
       }
       n = normalize(tbn * tangent_normal);
 
-      vec4 mr = texture(metallic_roughness_texture, uv);
+      vec4 mr = texture(metallic_roughness_texture, uv, frame.look.y);
       metallic = clamp(material.params.x * mr.b, 0.0, 1.0);
       // 0.089 keeps the GGX lobe stable at half precision (Filament).
       roughness = clamp(material.params.y * mr.g, 0.089, 1.0);
-      occlusion = mix(1.0, texture(occlusion_texture, uv).r, material.params.w);
+      occlusion = mix(1.0, texture(occlusion_texture, uv, frame.look.y).r, material.params.w);
     }
     color = shade(base.rgb, n, face, metallic, roughness, occlusion);
   }
 
   if (!layered) {
-    vec3 e = texture(emissive_texture, uv).rgb;
+    vec3 e = texture(emissive_texture, uv, frame.look.y).rgb;
     if (material.uv_rotation.z > 0.5) e = srgb_to_linear(e);
     color += e * material.emissive.rgb;
   }
 
-  float alpha = alpha_mode > 1.5 ? base.a : 1.0;
+  float alpha = alpha_mode > 1.5 ? base.a : surface_alpha();
   frag_color = finish(color, alpha);
 }

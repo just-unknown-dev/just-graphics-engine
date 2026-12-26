@@ -126,5 +126,53 @@
     "ImpostorBakeFragment": {
         "type": "fragment",
         "file": "shaders/core/impostor_bake.frag"
+    },
+    "ContactShadeFragment": {
+        "type": "fragment",
+        "file": "shaders/core/contact_shade.frag"
+    },
+    "ContactBlurFragment": {
+        "type": "fragment",
+        "file": "shaders/core/contact_blur.frag"
+    },
+    "VelocityVertex": {
+        "type": "vertex",
+        "file": "shaders/core/velocity.vert"
+    },
+    "VelocitySkinnedVertex": {
+        "type": "vertex",
+        "file": "shaders/core/velocity_skinned.vert"
+    },
+    "VelocityFragment": {
+        "type": "fragment",
+        "file": "shaders/core/velocity.frag"
+    },
+    "TemporalFragment": {
+        "type": "fragment",
+        "file": "shaders/core/temporal.frag"
+    },
+    "MotionBlurFragment": {
+        "type": "fragment",
+        "file": "shaders/core/motion_blur.frag"
+    },
+    "FocusDownFragment": {
+        "type": "fragment",
+        "file": "shaders/core/focus_down.frag"
+    },
+    "FocusBlurFragment": {
+        "type": "fragment",
+        "file": "shaders/core/focus_blur.frag"
+    },
+    "FocusMixFragment": {
+        "type": "fragment",
+        "file": "shaders/core/focus_mix.frag"
+    },
+    "LuminanceFragment": {
+        "type": "fragment",
+        "file": "shaders/core/luminance.frag"
+    },
+    "ExposureFragment": {
+        "type": "fragment",
+        "file": "shaders/core/exposure.frag"
     }
 }

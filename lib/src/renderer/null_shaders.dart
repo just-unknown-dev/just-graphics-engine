@@ -42,7 +42,15 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
     }),
   },
   'TonemapFragment': {
-    'Tonemap': const NullUniformBlock('Tonemap', 16, {'options': 0}),
+    'Tonemap': const NullUniformBlock('Tonemap', 112, {
+      'options': 0,
+      'balance': 16,
+      'lift': 32,
+      'gamma': 48,
+      'gain': 64,
+      'lens': 80,
+      'film': 96,
+    }),
   },
   'BloomDownFragment': {
     'BloomDown': const NullUniformBlock('BloomDown', 32, {
@@ -79,7 +87,60 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
     'Material': _material,
     'Bake': const NullUniformBlock('Bake', 16, {'mode': 0}),
   },
+  'ContactShadeFragment': {
+    'ContactShade': const NullUniformBlock('ContactShade', 64, {
+      'lens': 0,
+      'lens_offset': 16,
+      'size': 32,
+      'options': 48,
+    }),
+  },
+  'ContactBlurFragment': const {},
+  'VelocityVertex': {'Velocity': _velocity},
+  'VelocitySkinnedVertex': {'Velocity': _velocity},
+  'VelocityFragment': const {},
+  'TemporalFragment': {
+    'Motion': _motion,
+    'Temporal': const NullUniformBlock('Temporal', 48, {
+      'size': 0,
+      'options': 16,
+      'jitter': 32,
+    }),
+  },
+  'MotionBlurFragment': {
+    'Motion': _motion,
+    'MotionBlur': const NullUniformBlock('MotionBlur', 32, {
+      'options': 0,
+      'size': 16,
+    }),
+  },
+  'FocusDownFragment': {'Focus': _focus},
+  'FocusBlurFragment': {'Focus': _focus},
+  'FocusMixFragment': {'Focus': _focus},
+  'LuminanceFragment': const {},
+  'ExposureFragment': {
+    'Exposure': const NullUniformBlock('Exposure', 32, {
+      'range': 0,
+      'speed': 16,
+    }),
+  },
 };
+
+const _motion = NullUniformBlock('Motion', 128, {
+  'lens': 0,
+  'lens_offset': 16,
+  'reproject': 32,
+  'options': 96,
+});
+
+const _velocity = NullUniformBlock('Velocity', 256, {
+  'view_projection': 0,
+  'now': 64,
+  'before': 128,
+  'depth': 192,
+});
+
+const _focus = NullUniformBlock('Focus', 32, {'range': 0, 'blur': 16});
 
 const _impostor = NullUniformBlock('Impostor', 48, {
   'params': 0,
@@ -91,6 +152,7 @@ const _projectedDecals = NullUniformBlock('ProjectedDecals', 192, {
   'view_projection': 0,
   'inverse_view_projection': 64,
   'options': 128,
+  'depth': 144,
 });
 
 const _particles = NullUniformBlock('Particles', 48, {
@@ -99,7 +161,7 @@ const _particles = NullUniformBlock('Particles', 48, {
   'options': 32,
 });
 
-const _frame = NullUniformBlock('Frame', 768, {
+const _frame = NullUniformBlock('Frame', 896, {
   'view_projection': 0,
   'camera_position': 64,
   'sun_direction': 80,
@@ -121,10 +183,16 @@ const _frame = NullUniformBlock('Frame', 768, {
   'camera_forward': 576,
   'ibl': 592,
   'sh': 608,
-  'clip_plane': 752,
+  'previous_view_projection': 752,
+  'previous_forward': 816,
+  'look': 832,
+  'clip_plane': 848,
 });
 
-const _shadow = NullUniformBlock('Shadow', 64, {'light_view_projection': 0});
+const _shadow = NullUniformBlock('Shadow', 128, {
+  'light_view_projection': 0,
+  'depth': 64,
+});
 
 const _lights = NullUniformBlock('Lights', 592, {
   'count': 0,

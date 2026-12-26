@@ -14,7 +14,7 @@ uniform Sky {
   vec4 ground;
   vec4 options;                  // x: exposure, y: 1 = tonemapped sRGB
   vec4 fog;                      // rgb: fog colour; a: how much the horizon fogs
-  vec4 skybox;                   // x: 1 = draw the environment map, y: its level (blur)
+  vec4 skybox;                   // x: 1 = draw the environment map, y: its level (blur), z: the alpha
 } sky;
 
 // The surroundings, when there is a skybox.
@@ -32,7 +32,7 @@ vec3 to_srgb(vec3 linear) {
 }
 
 void main() {
-  vec4 far_point = sky.inverse_view_projection * vec4(v_clip, 1.0, 1.0);
+  vec4 far_point = sky.inverse_view_projection * vec4(v_clip, 0.0, 1.0);
   vec3 dir = normalize(far_point.xyz / far_point.w - sky.camera_position.xyz);
   float up = -dir.y;
   vec3 color;
@@ -47,5 +47,5 @@ void main() {
   color = mix(color, sky.fog.rgb, sky.fog.a * (1.0 - smoothstep(0.0, 0.3, abs(up))));
   color *= sky.options.x;
   if (sky.options.y > 0.5) color = to_srgb(aces(color));
-  frag_color = vec4(color, 1.0);
+  frag_color = vec4(color, sky.skybox.z);
 }

@@ -107,9 +107,16 @@ final class FlutterGpuDevice implements GatedGpuDevice {
     backend: 'flutter_gpu',
     api: _apiOf(c),
     colorFormat: _fromPixelFormat(c.defaultColorFormat) ?? GpuFormat.rgba8,
+    // Float depth where there is any: what reversed depth needs
+    // (ClipFixup.reverseDepth). OpenGL ES's default is 24 bits.
     depthFormat:
-        _fromPixelFormat(c.defaultDepthStencilFormat) ??
-        GpuFormat.depth24Stencil8,
+        c.supportsTextureFormat(
+          gpu.PixelFormat.d32FloatS8UInt,
+          renderTarget: true,
+        )
+        ? GpuFormat.depth32fStencil8
+        : _fromPixelFormat(c.defaultDepthStencilFormat) ??
+              GpuFormat.depth24Stencil8,
     msaa: c.doesSupportOffscreenMSAA,
     renderToMipLevel: c.doesSupportFramebufferRenderMipmap,
     manualMipLevels: c.doesSupportManuallyMippedTextures,
@@ -797,18 +804,12 @@ final class _Pass implements GpuPass {
       ),
       GpuBlend.off => throw StateError('unreachable'),
     };
-    final multiply = blend == GpuBlend.multiply;
     native.setColorBlendEquation(
       gpu.ColorBlendEquation(
         sourceColorBlendFactor: src,
         destinationColorBlendFactor: dst,
-        sourceAlphaBlendFactor: multiply
-            ? gpu.BlendFactor.zero
-            : gpu.BlendFactor.one,
-        destinationAlphaBlendFactor: switch (blend) {
-          GpuBlend.additive || GpuBlend.multiply => gpu.BlendFactor.one,
-          _ => gpu.BlendFactor.oneMinusSourceAlpha,
-        },
+        sourceAlphaBlendFactor: gpu.BlendFactor.zero,
+        destinationAlphaBlendFactor: gpu.BlendFactor.one,
       ),
     );
   }

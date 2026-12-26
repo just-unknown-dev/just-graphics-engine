@@ -366,6 +366,9 @@ final class GpuRenderTargets {
 }
 
 /// Colour blending presets.
+///
+/// Every blend but [off] leaves the target's alpha as it was: the renderer
+/// keeps how far away the scene is in it.
 enum GpuBlend {
   /// Replace.
   off,
@@ -379,8 +382,7 @@ enum GpuBlend {
   /// Add.
   additive,
 
-  /// Multiply what is there by the colour drawn (its alpha left as it
-  /// was): darkening, as projected decals do.
+  /// Multiply what is there by the colour drawn: darkening, as projected decals do.
   multiply,
 }
 

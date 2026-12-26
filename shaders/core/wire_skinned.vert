@@ -47,7 +47,7 @@ void main() {
   vec3 skinned = vec3(dot(r0, p), dot(r1, p), dot(r2, p));
   mat4 model = mat4(model_0, model_1, model_2, model_3);
   vec4 clip = overlay.view_projection * (model * vec4(skinned, 1.0));
-  clip.z -= overlay.options.x * clip.w;
+  clip.z += overlay.options.x * clip.w;
   gl_Position = clip;
   v_color = overlay.color;
 }

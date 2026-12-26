@@ -348,11 +348,16 @@ extension _DrawLists on Renderer3D {
       )
       ..setTexture('light_data', b.lightData, sampler: GpuSampler.nearestClamp)
       ..setTexture(
+        'contact_texture',
+        b.contact,
+        sampler: GpuSampler.nearestClamp,
+      )
+      ..setTexture(
         'environment_texture',
         b.environment,
         sampler: GpuSampler.linearClamp,
       )
-      ..setDepth(write: !transparent);
+      ..setDepth(write: !transparent, compare: GpuCompare.greater);
     if (skinned && !uniformSkins) {
       pass.setTexture(
         'joint_texture',

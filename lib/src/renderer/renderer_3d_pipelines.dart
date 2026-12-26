@@ -86,6 +86,44 @@ const GpuVertexAttribute _paletteStart = GpuVertexAttribute(
 @internal
 const int kSkinnedInstanceFloats = 32;
 
+const List<GpuVertexAttribute> _before = [
+  GpuVertexAttribute('before_0', GpuVertexFormat.float4, 64),
+  GpuVertexAttribute('before_1', GpuVertexFormat.float4, 80),
+  GpuVertexAttribute('before_2', GpuVertexFormat.float4, 96),
+  GpuVertexAttribute('before_3', GpuVertexFormat.float4, 112),
+];
+
+/// Floats per instance of the velocity pass: where it is and where it was.
+@internal
+const int kVelocityFloats = 32;
+
+/// The same, then where its palettes (now, before) start.
+@internal
+const int kSkinnedVelocityFloats = 36;
+
+const GpuVertexLayout _velocityLayout = GpuVertexLayout([
+  _positions,
+  GpuVertexBufferLayout(
+    stride: kVelocityFloats * 4,
+    perInstance: true,
+    attributes: [..._model, ..._before],
+  ),
+]);
+
+const GpuVertexLayout _velocitySkinnedLayout = GpuVertexLayout([
+  _positions,
+  _skin,
+  GpuVertexBufferLayout(
+    stride: kSkinnedVelocityFloats * 4,
+    perInstance: true,
+    attributes: [
+      ..._model,
+      ..._before,
+      GpuVertexAttribute('skin', GpuVertexFormat.float4, 128),
+    ],
+  ),
+]);
+
 /// The vertex layout of every lit mesh: one vertex buffer
 /// ([VertexOffsets]) and one per-instance buffer of a model matrix and a
 /// normal matrix.
@@ -452,6 +490,83 @@ abstract final class Renderer3DPipelines {
     layout: _impostorBakeLayout,
   );
 
+  /// Contact shade, at half size.
+  static const contactShade = PipelineSpec(
+    'FullscreenVertex',
+    'ContactShadeFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// Contact shade evened out.
+  static const contactBlur = PipelineSpec(
+    'FullscreenVertex',
+    'ContactBlurFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// The scene laid over the frames before.
+  static const temporal = PipelineSpec(
+    'FullscreenVertex',
+    'TemporalFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// The picture smeared along its movement.
+  static const motionBlur = PipelineSpec(
+    'FullscreenVertex',
+    'MotionBlurFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// Depth of field: the picture halved.
+  static const focusDown = PipelineSpec(
+    'FullscreenVertex',
+    'FocusDownFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// Depth of field: the blur.
+  static const focusBlur = PipelineSpec(
+    'FullscreenVertex',
+    'FocusBlurFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// Depth of field: laid over the sharp picture.
+  static const focusMix = PipelineSpec(
+    'FullscreenVertex',
+    'FocusMixFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// How bright the picture is, in a few cells.
+  static const luminance = PipelineSpec(
+    'FullscreenVertex',
+    'LuminanceFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// The exposure an eye would have.
+  static const exposure = PipelineSpec(
+    'FullscreenVertex',
+    'ExposureFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// How things that move by themselves moved.
+  static const velocity = PipelineSpec(
+    'VelocityVertex',
+    'VelocityFragment',
+    layout: _velocityLayout,
+  );
+
+  /// The same for skinned ones, palettes in a texture.
+  static const velocitySkinned = PipelineSpec(
+    'VelocitySkinnedVertex',
+    'VelocityFragment',
+    layout: _velocitySkinnedLayout,
+  );
+
   /// All of them.
   static const all = [
     lit,
@@ -477,5 +592,16 @@ abstract final class Renderer3DPipelines {
     projectedDecal,
     impostor,
     impostorBake,
+    contactShade,
+    contactBlur,
+    temporal,
+    motionBlur,
+    focusDown,
+    focusBlur,
+    focusMix,
+    luminance,
+    exposure,
+    velocity,
+    velocitySkinned,
   ];
 }

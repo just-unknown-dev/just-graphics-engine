@@ -21,6 +21,7 @@ import 'instance_batch.dart';
 import 'light_grid.dart';
 import 'lighting_3d.dart';
 import 'lod_group.dart';
+import 'look_settings.dart';
 import 'occlusion.dart';
 import 'overlay_draw.dart';
 import 'particle_draw.dart';
@@ -40,12 +41,15 @@ part 'impostor_bake.dart';
 part 'joint_palettes.dart';
 part 'light_pass.dart';
 part 'light_shadows.dart';
+part 'look_pass.dart';
 part 'occlusion_pass.dart';
 part 'scene_index.dart';
 part 'particle_pass.dart';
 part 'post_process_3d.dart';
 part 'projected_decal_pass.dart';
 part 'shadow_pass.dart';
+part 'velocity_pass.dart';
+part 'view_past.dart';
 
 /// How the renderer draws the scene: as it looks, flat-lit to read shapes
 /// by, or as lines only.
@@ -86,6 +90,10 @@ final class Render3DStats {
 
   /// Draw calls of the shadow pass.
   int shadowDrawCalls = 0;
+
+  /// Draw calls that tell how things moved ([TemporalSettings.objects],
+  /// motion blur).
+  int velocityDrawCalls = 0;
 
   /// Instances drawn.
   int instances = 0;
@@ -220,6 +228,7 @@ final class _LitBindings {
     this.lightData,
     this.joints,
     this.environment,
+    this.contact,
   );
 
   final GpuBufferView frame;
@@ -233,6 +242,9 @@ final class _LitBindings {
 
   /// The environment cube (a black one when there is none).
   final GpuTexture environment;
+
+  /// The contact shade of the frame before (white when there is none).
+  final GpuTexture contact;
   final GpuTexture? joints;
 }
 
@@ -457,6 +469,10 @@ final class Renderer3D {
   final PipelineSet _pipelines;
   final GpuBuffer _fullscreen;
 
+  /// Whether the scene is drawn in high dynamic range: what bloom,
+  /// [contactShade], [temporal] and most of [post] need.
+  bool get hdr => _hdr;
+
   /// What the last [render] did.
   final Render3DStats stats = Render3DStats();
 
@@ -478,6 +494,16 @@ final class Renderer3D {
   /// Smooths edges after tonemapping (HDR only): for devices that draw
   /// without MSAA ([msaa] off, or not supported).
   bool fxaa = false;
+
+  /// Darkening where surfaces meet (ambient occlusion).
+  final ContactShadeSettings contactShade = ContactShadeSettings();
+
+  /// Temporal anti-aliasing and upscaling.
+  final TemporalSettings temporal = TemporalSettings();
+
+  /// What is done to every view's finished picture (exposure, colours,
+  /// focus), unless the view has its own ([Render3DView.post]).
+  final PostSettings3D post = PostSettings3D();
 
   /// How the scene is drawn: lit, as the game draws it; unlit, to read
   /// shapes by; or as edges only (an editor's views).
@@ -519,6 +545,19 @@ final class Renderer3D {
   bool get isBusy => _inFlight >= maxFramesInFlight || _held;
 
   bool get _held => !(_gate?.isOpen ?? true);
+
+  // What each surface's view left for its next frame, and how far this
+  // frame is moved within a pixel, of the picture's width and height.
+  final Expando<_ViewPast> _pasts = Expando('views');
+  double _jitterX = 0, _jitterY = 0;
+  final Matrix4 _reproject = Matrix4.identity();
+  // Displayed frames, counted one by one: the clock movement is told by;
+  // what moved since the last, and where its palette of then is.
+  int _movesFrame = 0;
+  int? _movesOf;
+  final List<MeshInstance> _movers = [];
+  final Map<SkinPalette, int> _previousTexels = Map.identity();
+  Float32List _velocityData = Float32List(kVelocityFloats * 16);
 
   // Scratch, reused every frame.
   final Matrix4 _engineViewProjection = Matrix4.identity();
@@ -696,9 +735,13 @@ final class Renderer3D {
   double _lodTime = 0;
   final Stopwatch _lodClock = Stopwatch()..start();
 
-  /// The clip z a soft particle reads where nothing is drawn: far beyond
-  /// any fade.
+  /// The scene's depth where nothing is drawn, metres: far beyond any
+  /// fade.
   static const double _farDepth = 1e30;
+
+  /// What the HDR picture's alpha holds where nothing is drawn
+  /// (scene_depth.glsl's furthest).
+  static const double _farCode = 16384;
 
   // Particles: the built-in sprites (made on first use, or by
   // [warmParticles]), the quad every particle is drawn from, and the view
@@ -832,7 +875,16 @@ final class Renderer3D {
     _bakePendingImpostors();
     _engineViewProjection.setProduct(view.projection, view.view);
     _frustum.setFromViewProjection(_engineViewProjection);
+    final past = _beginPast(scene, view, surface);
+    if (frame == null || frame != _movesOf) _movesFrame++;
+    _movesOf = frame;
+    final scale = hdr ? view.sceneScale.clamp(0.25, 1.0) : 1.0;
+    final sceneWidth = math.max(1, (width * scale).round());
+    final sceneHeight = math.max(1, (height * scale).round());
+    _pickJitter(past, sceneWidth, sceneHeight, scale);
     ClipFixup.flipY(view.projection, _gpuProjection);
+    ClipFixup.reverseDepth(_gpuProjection);
+    _jitter(_gpuProjection);
     _gpuViewProjection.setProduct(_gpuProjection, view.view);
     _viewmodelViewProjection(view);
 
@@ -845,6 +897,12 @@ final class Renderer3D {
     _pickLights(scene, view);
     _fitShadows(scene, view, surface);
     _fitLightShadows(scene, view);
+    _movers.clear();
+    if (past != null &&
+        ((temporal.enabled && temporal.objects) ||
+            _postOf(view).motionBlur > 0)) {
+      _findMovers(view, past, height);
+    }
     final joints = skinning == SkinningMode.texture
         ? _packPalettes(scene)
         : null;
@@ -854,7 +912,13 @@ final class Renderer3D {
     GpuCommands? commands;
     try {
       final frameUniforms = device.frameData(
-        _frameBlock(scene, view, toDisplay: !hdr, shadowed: _cascades > 0),
+        _frameBlock(
+          scene,
+          view,
+          toDisplay: !hdr,
+          shadowed: _cascades > 0,
+          past: past,
+        ),
       );
       final lightUniforms = device.frameData(_lightsBlock());
       target = surface.acquire();
@@ -868,10 +932,13 @@ final class Renderer3D {
         lightData,
         frameUniforms,
         lightUniforms,
-        width,
-        height,
+        past,
+        sceneWidth,
+        sceneHeight,
       );
+      if (past != null) _endPast(past, view);
     } on Object {
+      past?.forget();
       target?.discard();
       commands?.abandon();
       targets.endFrame(frame: frame);
@@ -921,12 +988,13 @@ final class Renderer3D {
     GpuTexture? lightData,
     GpuBufferView frameUniforms,
     GpuBufferView lightUniforms,
+    _ViewPast? past,
     int width,
     int height,
   ) {
     final caps = device.caps;
     final hdr = _hdr;
-    final samples = msaa && caps.msaa ? 4 : 1;
+    final samples = msaa && caps.msaa && !(hdr && temporal.enabled) ? 4 : 1;
     final sunMap = _cascades > 0 ? _sunShadowPass(commands, joints) : null;
     _lightShadowPass(commands, joints);
     final env = scene.environment;
@@ -938,13 +1006,14 @@ final class Renderer3D {
       lightData ?? defaults.white,
       joints,
       env.map?.texture ?? defaults.blackCube,
+      past?.contactKnown ?? false ? past!.contact! : defaults.white,
     );
 
     final clear = (
       env.clearColor.$1,
       env.clearColor.$2,
       env.clearColor.$3,
-      1.0,
+      hdr ? _farCode : 1.0,
     );
     final colorFormat = hdr ? GpuFormat.rgba16f : target.texture.desc.format;
     final depth = targets.acquire(
@@ -1010,11 +1079,13 @@ final class Renderer3D {
             width,
             height,
             scale: projected ? 1 : softParticleScale,
+            view: view.view,
           )
         : null;
     final pass = commands.beginPass(
-      GpuRenderTargets([color], depth: GpuDepthTarget(depth)),
+      GpuRenderTargets([color], depth: GpuDepthTarget(depth, clearDepth: 0)),
     );
+    _viewForParticles = view.view;
     if (filled) {
       _drawList(pass, _opaque, bindings, transparent: false);
       _drawBatches(pass, bindings);
@@ -1031,7 +1102,6 @@ final class Renderer3D {
       _drawList(pass, _transparent, bindings, transparent: true);
     }
     if (filled) {
-      _viewForParticles = view.view;
       _drawParticles(pass, scene, frameUniforms, soft ? sceneDepth : null);
     }
     // First-person hands over it all, through their own lens, their depth
@@ -1046,6 +1116,7 @@ final class Renderer3D {
             toDisplay: !hdr,
             shadowed: _cascades > 0,
             viewProjection: _gpuViewmodelViewProjection,
+            held: true,
           ),
         ),
         bindings.lights,
@@ -1054,6 +1125,7 @@ final class Renderer3D {
         bindings.lightData,
         joints,
         bindings.environment,
+        bindings.contact,
       );
       _drawList(pass, _viewmodelOpaque, viewmodel, transparent: false);
       _drawList(pass, _viewmodelTransparent, viewmodel, transparent: true);
@@ -1063,7 +1135,9 @@ final class Renderer3D {
     if (!filled) _drawWireframe(pass, joints);
     if (scene.overlays.isNotEmpty) _drawOverlays(pass, scene.overlays, joints);
 
-    if (hdr) _postProcess(commands, target, resolved, env, width, height);
+    if (hdr) {
+      _postProcess(commands, target, scene, view, past, joints, resolved);
+    }
   }
 
   /// The viewmodel layer's view-projection for [view]: its own lens (or
@@ -1080,6 +1154,8 @@ final class Renderer3D {
     s[6] *= k;
     s[10] *= k;
     s[14] *= k;
+    ClipFixup.reverseDepth(out);
+    _jitter(out);
     _gpuViewmodelViewProjection.setProduct(out, view.view);
   }
 
@@ -1103,7 +1179,7 @@ final class Renderer3D {
         sampler: GpuSampler.linearClamp,
       )
       ..setVertexBuffer(0, _fullscreen.view())
-      ..setDepth(write: false, compare: GpuCompare.lessEqual)
+      ..setDepth(write: false, compare: GpuCompare.greaterEqual)
       ..setCull(GpuCull.none)
       ..setBlend(GpuBlend.off)
       ..draw(3);
@@ -1114,6 +1190,7 @@ final class Renderer3D {
     stats
       ..drawCalls = 0
       ..shadowDrawCalls = 0
+      ..velocityDrawCalls = 0
       ..instances = 0
       ..skinnedInstances = 0
       ..shadowCasters = 0

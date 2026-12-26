@@ -9,6 +9,7 @@ extension _JointPalettes on Renderer3D {
   GpuTexture? _packPalettes(Render3DScene scene) {
     _palettes.clear();
     _paletteTexels.clear();
+    _previousTexels.clear();
     var texels = 0;
     void take(SkinPalette? palette, GpuPrimitive primitive) {
       if (palette == null ||
@@ -43,6 +44,13 @@ extension _JointPalettes on Renderer3D {
     // Decals on a skinned body share its palette.
     takeAll(_decals);
     if (_palettes.isEmpty) return null;
+    // What moved is also posed as it was.
+    for (final instance in _movers) {
+      final skin = instance.skin;
+      if (skin == null || _previousTexels.containsKey(skin)) continue;
+      _previousTexels[skin] = texels;
+      texels += skin.jointCount * 3;
+    }
 
     const width = Renderer3D.jointsPerRow * 3;
     final rows = (texels + width - 1) ~/ width;
@@ -56,6 +64,10 @@ extension _JointPalettes on Renderer3D {
       _jointData.setAll(_paletteTexels[palette]! * 4, palette.rows);
       stats.joints += palette.jointCount;
     }
+    _previousTexels.forEach((palette, texel) {
+      _jointData.setAll(texel * 4, palette.rowsBefore);
+      stats.joints += palette.jointCount;
+    });
     return _floatTexture(_spareJoints, width, height, _jointData);
   }
 

@@ -29,9 +29,14 @@ uniform Frame {
   vec4 shadow_fade;            // x: the view depth shadows start to fade at, y: 1 / metres of fading
   vec4 fog;                    // rgb: colour (linear); a: density per metre (0 = none)
   vec4 fog_params;             // x: where fog starts, metres from the camera
-  vec4 camera_forward;         // xyz
+  vec4 camera_forward;         // xyz; w: its dot with a point (w 1) is how far along the view it is
   vec4 ibl;                    // x: reflection strength (0 = the hemisphere), y: blurriest level, z: 1 = SH diffuse
   vec4 sh[9];                  // diffuse light as spherical harmonics, rgb each
+  mat4 previous_view_projection;  // the frame before's (engine clip space, y down)
+  vec4 previous_forward;       // its camera_forward
+  vec4 look;                   // x: what an opaque surface's alpha carries: 0 nothing (1), 1 its depth
+                               // (scene_depth.glsl), 2 that it is held before the camera;
+                               // y: added to the textures' level; z: how strong contact shade is (0: none)
   vec4 clip_plane;             // a slice: xyz its normal, w how far; nothing beyond it is drawn (xyz 0: none)
 } frame;
 

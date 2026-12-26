@@ -1,5 +1,7 @@
 import 'package:just_dart/just_dart.dart';
 
+import 'look_settings.dart';
+
 /// The camera a frame is drawn from, in the renderer's conventions: +Y
 /// down, clip y down, depth 0..1 (`Matrix4Transforms.setPerspectiveYDown`).
 final class Render3DView {
@@ -29,6 +31,20 @@ final class Render3DView {
 
   /// Pixels to render.
   int height = 1;
+
+  /// The share of [width] and [height] the scene itself is drawn at, 0.25..1;
+  /// the picture is made up to full size after: from the frames before with
+  /// [TemporalSettings.enabled], else plainly.
+  double sceneScale = 1;
+
+  /// What is done to this view's picture; null as the renderer's own
+  /// settings say.
+  PostSettings3D? post;
+
+  /// Set when the camera jumps (a cut, another camera): the next frame goes
+  /// on from nothing the last one left. A long jump or a sharp turn is seen
+  /// without it.
+  bool cut = false;
 
   /// Sets [view] to look from [eye] at [target], with [up] (default -Y,
   /// the engine's up).

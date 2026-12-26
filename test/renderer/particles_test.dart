@@ -164,7 +164,7 @@ void main() {
         expect(at, greaterThan(0));
         final after = log.sublist(at);
         expect(after, contains('blend premultiplied'));
-        expect(after, contains('depth test:true write:false lessEqual'));
+        expect(after, contains('depth test:true write:false greaterEqual'));
         expect(after, contains('texture particle_texture'));
         expect(after, contains('uniforms Particles 48'));
         expect(after.where((l) => l.startsWith('draw 6')), ['draw 6 x3']);

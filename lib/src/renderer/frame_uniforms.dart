@@ -38,6 +38,8 @@ extension _FrameUniforms on Renderer3D {
     required bool toDisplay,
     required bool shadowed,
     Matrix4? viewProjection,
+    _ViewPast? past,
+    bool held = false,
   }) {
     final block = _pipelines[Renderer3DPipelines.lit].uniformBlock('Frame')!;
     final w = _writers.of(block);
@@ -82,6 +84,25 @@ extension _FrameUniforms on Renderer3D {
         viewMode == Render3DViewMode.unlit ? 1 : 0,
         0,
       );
+    final shaded =
+        contactShade.enabled &&
+        past != null &&
+        past.known &&
+        past.contactKnown &&
+        viewMode == Render3DViewMode.lit;
+    if (shaded) {
+      final f = past.forward;
+      w
+        ..matrix4(at('previous_view_projection'), past.viewProjection)
+        ..vec4(at('previous_forward'), f[0], f[1], f[2], f[3]);
+    }
+    w.vec4(
+      at('look'),
+      toDisplay ? 0 : (held ? 2 : 1),
+      _textureBias(view),
+      shaded ? contactShade.strength.clamp(0.0, 8.0) : 0,
+      0,
+    );
     final clip = clipPlane;
     if (clip != null) {
       w.vec4(at('clip_plane'), clip.$1, clip.$2, clip.$3, clip.$4);
@@ -98,7 +119,7 @@ extension _FrameUniforms on Renderer3D {
         ..vec4(at('fog_params'), env.fogStart, 0, 0, 0);
     }
     final v = view.view.storage;
-    w.vec4(at('camera_forward'), v[2], v[6], v[10], 0);
+    w.vec4(at('camera_forward'), v[2], v[6], v[10], v[14]);
     final map = env.map;
     if (map != null) {
       // Level m was blurred for roughness m / maxLod: lod = roughness ·
@@ -183,16 +204,22 @@ extension _FrameUniforms on Renderer3D {
         env.fogDensity > 0 ? 1 - math.exp(-env.fogDensity * 300) : 0,
       );
     final map = env.map;
-    if (env.skybox && map != null) {
-      w.vec4(
-        at('skybox'),
-        1,
-        env.skyboxBlur.clamp(0.0, 1.0) * map.maxLod,
-        0,
-        0,
-      );
-    }
+    final skybox = env.skybox && map != null;
+    w.vec4(
+      at('skybox'),
+      skybox ? 1 : 0,
+      skybox ? env.skyboxBlur.clamp(0.0, 1.0) * map.maxLod : 0,
+      toDisplay ? 1 : Renderer3D._farCode,
+      0,
+    );
     return w.bytes;
+  }
+
+  /// Added to the level textures are read at: sharper ones where the scene
+  /// is drawn smaller than it is shown, or in parts of a pixel.
+  double _textureBias(Render3DView view) {
+    if (!_hdr || !temporal.enabled) return 0;
+    return math.log(view.sceneScale.clamp(0.25, 1.0)) / math.ln2 - 0.3;
   }
 
   /// [material]'s `Material` block, in a buffer of its own: built once

@@ -104,7 +104,7 @@ extension _EditorLines on Renderer3D {
       ..setPipeline(wire)
       ..setTopology(GpuTopology.lines)
       ..setUniforms('Overlay', device.frameData(w.bytes))
-      ..setDepth(test: !xray, write: false, compare: GpuCompare.lessEqual)
+      ..setDepth(test: !xray, write: false, compare: GpuCompare.greaterEqual)
       ..setCull(GpuCull.none)
       ..setBlend(GpuBlend.alpha)
       ..setVertexBuffer(0, primitive.vertices.view());

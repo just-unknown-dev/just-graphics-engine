@@ -16,9 +16,14 @@
 
 #include "shaders/core/lights.glsl"
 #include "shaders/core/shadows.glsl"
+#include "shaders/core/scene_depth.glsl"
 
 // The surroundings, each smaller level blurred for a rougher surface.
 uniform samplerCube environment_texture;
+
+// How open to the light from all round each point of the frame before was
+// (r), and how far away it was (g): contact_shade.frag's.
+uniform sampler2D contact_texture;
 
 const float PI = 3.14159265359;
 
@@ -152,6 +157,34 @@ vec3 punctual(vec4 position_range, vec4 color, vec4 direction, vec4 cone, Surfac
   return brdf(s.n, s.v, l, color.rgb * attenuation, s.diffuse, s.f0, s.roughness);
 }
 
+// How much of the ambient light reaches v_world past what stands close by:
+// looked up where it was in the frame before, from what was as far away.
+// 1 for what was not seen then.
+float contact_shade() {
+  if (frame.look.z <= 0.0) return 1.0;
+  vec4 was = frame.previous_view_projection * vec4(v_world, 1.0);
+  if (was.w <= 0.0) return 1.0;
+  vec2 uv = was.xy / was.w * 0.5 + 0.5;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
+  float depth = dot(frame.previous_forward, vec4(v_world, 1.0));
+  ivec2 size = textureSize(contact_texture, 0);
+  vec2 at = uv * vec2(size) - 0.5;
+  vec2 first = floor(at);
+  vec2 f = at - first;
+  float tolerance = 0.02 * depth + 0.03;
+  float sum = 0.0;
+  float weight = 0.0;
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1);
+    vec2 s = texelFetch(contact_texture, clamp(ivec2(first) + o, ivec2(0), size - 1), 0).rg;
+    float w = (o.x == 0 ? 1.0 - f.x : f.x) * (o.y == 0 ? 1.0 - f.y : f.y) *
+              max(1.0 - abs(s.g - depth) / tolerance, 0.0);
+    sum += s.r * w;
+    weight += w;
+  }
+  return weight > 1e-3 ? pow(max(sum / weight, 1e-3), frame.look.z) : 1.0;
+}
+
 // The light leaving a surface of [base] colour facing [n] at v_world toward
 // the camera: the sun and the lights (their shadows too), and the ambient.
 // [off] is the way off the surface, without its bumps.
@@ -203,8 +236,15 @@ vec3 shade(vec3 base, vec3 n, vec3 off, float metallic, float roughness, float o
     ambient_specular = hemisphere(reflect(-v, n)) * f_schlick(n_dot_v, f0) *
                        (1.0 - roughness) * 0.5;
   }
-  color += (ambient_diffuse + ambient_specular) * occlusion;
+  color += (ambient_diffuse + ambient_specular) * min(occlusion, contact_shade());
   return color;
+}
+
+// The alpha an opaque surface at v_world writes.
+float surface_alpha() {
+  if (frame.look.x < 0.5) return 1.0;
+  if (frame.look.x > 1.5) return depth_code(0.0);
+  return depth_code(dot(frame.camera_forward, vec4(v_world, 1.0)));
 }
 
 // [color] at v_world with the frame's fog over it, as written: linear HDR,

@@ -9,10 +9,11 @@ in vec2 v_texcoord;
 
 uniform BloomDown {
   vec4 texel;    // xy: one source texel in uv
-  vec4 options;  // x: threshold, y: knee (0..1), z: 1 on the first step
+  vec4 options;  // x: threshold, y: knee (0..1), z: 1 on the first step, w: 1 = through auto-exposure
 } down;
 
 uniform sampler2D source;
+uniform sampler2D exposure_texture;   // auto-exposure (one pixel)
 
 out vec4 frag_color;
 
@@ -32,6 +33,10 @@ void main() {
            texture(source, v_texcoord + vec2(-t.x, t.y)).rgb +
            texture(source, v_texcoord + vec2(t.x, t.y)).rgb;
   c *= 0.25;
-  if (down.options.z > 0.5) c = bright_part(c);
+  if (down.options.z > 0.5) {
+    // Bright as it will be seen.
+    float eye = down.options.w > 0.5 ? texture(exposure_texture, vec2(0.5)).r : 1.0;
+    c = bright_part(c * eye) / max(eye, 1e-5);
+  }
   frag_color = vec4(c, 1.0);
 }

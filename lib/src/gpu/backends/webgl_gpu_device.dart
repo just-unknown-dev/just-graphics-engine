@@ -54,7 +54,17 @@ final class _Context {
     gl
       ..pixelStorei(GlConst.unpackAlignment, 1)
       ..pixelStorei(GlConst.packAlignment, 1);
+    final clip = gl.getExtension('EXT_clip_control');
+    if (clip != null) {
+      (clip as ClipControl).clipControlEXT(GlConst.lowerLeft, GlConst.zeroToOne);
+    }
+    zeroToOne = clip != null;
   }
+
+  /// Whether clip z runs from 0 to 1, as the shaders are written, and not
+  /// from OpenGL's -1: then vertex shaders keep it as it is
+  /// ([_Shader.compiled]), and with it all of a float depth's precision.
+  late final bool zeroToOne;
 
   static _Context? _shared;
 
@@ -152,16 +162,16 @@ final class _Context {
       GpuBlend.premultiplied => (
         GlConst.one,
         GlConst.oneMinusSourceAlpha,
+        GlConst.zero,
         GlConst.one,
-        GlConst.oneMinusSourceAlpha,
       ),
       GpuBlend.alpha => (
         GlConst.sourceAlpha,
         GlConst.oneMinusSourceAlpha,
+        GlConst.zero,
         GlConst.one,
-        GlConst.oneMinusSourceAlpha,
       ),
-      GpuBlend.additive => (GlConst.one, GlConst.one, GlConst.one, GlConst.one),
+      GpuBlend.additive => (GlConst.one, GlConst.one, GlConst.zero, GlConst.one),
       GpuBlend.multiply => (
         GlConst.destinationColor,
         GlConst.zero,
@@ -355,7 +365,7 @@ final class _WebGlDevice implements GpuDevice {
     backend: 'webgl2',
     api: GpuApi.webGl2,
     colorFormat: GpuFormat.rgba8,
-    depthFormat: GpuFormat.depth24Stencil8,
+    depthFormat: GpuFormat.depth32fStencil8,
     msaa: c.parameter(GlConst.maxSamples, 0) >= 4,
     renderToMipLevel: true,
     manualMipLevels: true,
@@ -878,6 +888,12 @@ final class _Library implements GpuShaderLibrary {
 final class _Shader implements GpuShader {
   _Shader(this.bundled);
 
+  // The line the shader compiler ends every vertex shader with for OpenGL:
+  // clip z from 0..w to -w..w.
+  static final RegExp _toMinusOne = RegExp(
+    r'gl_Position\.z\s*=\s*2\.0\s*\*\s*gl_Position\.z\s*-\s*gl_Position\.w\s*;',
+  );
+
   final BundledShader bundled;
   final Map<String, _Block?> _blocks = {};
   JSObject? _compiled;
@@ -893,14 +909,20 @@ final class _Shader implements GpuShader {
 
   /// The shader, compiling: whether it compiled is asked when a program of
   /// it is first drawn with, so browsers can compile many at once.
-  JSObject? compiled(Gl gl) {
+  JSObject? compiled(_Context context) {
+    final gl = context.gl;
     if (_compiled != null) return _compiled;
     final shader = gl.createShader(
       bundled.isVertex ? GlConst.vertexShader : GlConst.fragmentShader,
     );
     if (shader == null) return null;
     gl
-      ..shaderSource(shader, bundled.source)
+      ..shaderSource(
+        shader,
+        context.zeroToOne && bundled.isVertex
+            ? bundled.source.replaceAll(_toMinusOne, '')
+            : bundled.source,
+      )
       ..compileShader(shader);
     return _compiled = shader;
   }
@@ -938,7 +960,7 @@ final class _Program implements GpuPipeline {
     if (gl.createProgram() case final JSObject program) {
       _program = program;
       for (final shader in [vertex, fragment]) {
-        if (shader.compiled(gl) case final JSObject compiled) {
+        if (shader.compiled(_context) case final JSObject compiled) {
           gl.attachShader(program, compiled);
         }
       }

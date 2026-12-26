@@ -19,14 +19,14 @@ in float v_soft;
 uniform Particles {
   vec4 camera_right;   // xyz: the camera's x axis in the world
   vec4 camera_y;       // xyz: the camera's y axis in the world
-  vec4 options;        // x: 1 = the scene's depth is bound (soft particles), y: metres per unit of clip z,
+  vec4 options;        // x: 1 = the scene's depth is bound (soft particles),
                        // z: 1 = the texture holds sRGB the GPU samples undecoded
 } particles;
 
 #include "shaders/core/srgb.glsl"
 
 uniform sampler2D particle_texture;
-uniform sampler2D scene_depth;   // the clip z of what is drawn (r), far where nothing is
+uniform sampler2D scene_depth;   // metres along the view of what is drawn (r), far where nothing is
 
 out vec4 frag_color;
 
@@ -53,7 +53,7 @@ void main() {
     // How far behind it the scene is, in metres along the view.
     vec2 ndc = v_clip.xy / v_clip.w;
     vec2 at = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    float gap = (texture(scene_depth, at).r - v_clip.z) * particles.options.y;
+    float gap = texture(scene_depth, at).r - dot(frame.camera_forward, vec4(v_world, 1.0));
     float fade = clamp(gap / v_soft, 0.0, 1.0);
     rgb *= fade;
     alpha *= fade;

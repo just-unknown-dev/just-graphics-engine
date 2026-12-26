@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../test/gpu/device_test.dart' as device;
 import '../../test/renderer/cooked_gpu_test.dart' as cooked;
 import '../../test/renderer/editor_views_gpu_test.dart' as editor_views;
+import '../../test/renderer/far_depth_gpu_test.dart' as far_depth;
+import '../../test/renderer/finish_gpu_test.dart' as finish;
 import '../../test/renderer/ibl_gpu_test.dart' as ibl;
 import '../../test/renderer/impostor_gpu_test.dart' as impostor;
 import '../../test/renderer/lights_gpu_test.dart' as lights;
@@ -26,6 +28,8 @@ void main() {
   group('device_test.dart', device.main);
   group('cooked_gpu_test.dart', cooked.main);
   group('editor_views_gpu_test.dart', editor_views.main);
+  group('far_depth_gpu_test.dart', far_depth.main);
+  group('finish_gpu_test.dart', finish.main);
   group('ibl_gpu_test.dart', ibl.main);
   group('impostor_gpu_test.dart', impostor.main);
   group('lights_gpu_test.dart', lights.main);

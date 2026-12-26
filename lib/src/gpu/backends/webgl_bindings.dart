@@ -27,6 +27,12 @@ extension type DomEvent._(JSObject _) implements JSObject {
   external void preventDefault();
 }
 
+/// `EXT_clip_control`.
+@internal
+extension type ClipControl._(JSObject _) implements JSObject {
+  external void clipControlEXT(int origin, int depth);
+}
+
 /// `WebGL2RenderingContext`.
 @internal
 extension type Gl._(JSObject _) implements JSObject {
@@ -268,6 +274,8 @@ abstract final class GlConst {
   static const r32f = 0x822E;
   static const depth24Stencil8 = 0x88F0;
   static const depth32fStencil8 = 0x8CAD;
+  static const lowerLeft = 0x8CA1;
+  static const zeroToOne = 0x935F;
 
   static const framebuffer = 0x8D40;
   static const readFramebuffer = 0x8CA8;

@@ -83,21 +83,16 @@ extension _ParticlePass on Renderer3D {
     final block = _pipelines[Renderer3DPipelines.particle].uniformBlock(
       'Particles',
     )!;
-    // The camera's x and y axes in the world: the view's rotation rows;
-    // and how many metres along the view a unit of clip z is, for soft
-    // particles (clip z grows with distance; the camera's forward is the
-    // view's third row, either way round).
+    // The camera's x and y axes in the world: the view's rotation rows.
     final v = _viewForParticles.storage;
-    final m = _gpuViewProjection.storage;
-    final perMetre = (m[2] * v[2] + m[6] * v[6] + m[10] * v[10]).abs();
-    final soft = sceneDepth != null && perMetre > 1e-12;
+    final soft = sceneDepth != null;
     final w = _writers.of(block)
       ..vec4(block.offsetOf('camera_right')!, v[0], v[4], v[8], 0)
       ..vec4(block.offsetOf('camera_y')!, v[1], v[5], v[9], 0)
       ..vec4(
         block.offsetOf('options')!,
         soft ? 1 : 0,
-        soft ? 1 / perMetre : 0,
+        0,
         0,
         0,
       );
@@ -114,7 +109,7 @@ extension _ParticlePass on Renderer3D {
               ..vec4(
                 block.offsetOf('options')!,
                 soft ? 1 : 0,
-                soft ? 1 / perMetre : 0,
+                0,
                 1,
                 0,
               ))
@@ -130,7 +125,7 @@ extension _ParticlePass on Renderer3D {
         ..setUniforms('Frame', frame)
         ..setUniforms('Particles', particleUniforms)
         ..setTexture('scene_depth', depth, sampler: GpuSampler.nearestClamp)
-        ..setDepth(write: false, compare: GpuCompare.lessEqual)
+        ..setDepth(write: false, compare: GpuCompare.greaterEqual)
         ..setCull(GpuCull.none)
         ..setBlend(GpuBlend.premultiplied);
     }

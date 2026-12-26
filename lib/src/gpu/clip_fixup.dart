@@ -1,5 +1,7 @@
 import 'package:just_dart/just_dart.dart';
 
+import 'gpu_formats.dart';
+
 /// The one place the engine's clip space meets Flutter GPU's.
 ///
 /// The renderer's projections put y **down** in clip space
@@ -20,6 +22,20 @@ abstract final class ClipFixup {
     s[5] = -s[5];
     s[9] = -s[9];
     s[13] = -s[13];
+  }
+
+  /// Turns [projection]'s depth round in place: 1 at the near plane, 0 at
+  /// the far one. A float has most of its precision near 0, and a
+  /// perspective view needs it far away: with [GpuFormat.depth32fStencil8]
+  /// two surfaces centimetres apart are told apart 2 km off, which 0..1
+  /// takes metres for. What is nearer is then greater ([GpuCompare]), and a
+  /// pass clears its depth to 0.
+  static void reverseDepth(Matrix4 projection) {
+    final s = projection.storage;
+    // Row 2 (clip z) is elements 2, 6, 10 and 14; row 3 is clip w.
+    for (var c = 0; c < 16; c += 4) {
+      s[c + 2] = s[c + 3] - s[c + 2];
+    }
   }
 
   /// Whether, after [flipY], a triangle the engine considers front-facing

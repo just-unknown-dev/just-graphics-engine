@@ -270,11 +270,16 @@ extension _Impostors on Renderer3D {
       )
       ..setTexture('light_data', b.lightData, sampler: GpuSampler.nearestClamp)
       ..setTexture(
+        'contact_texture',
+        b.contact,
+        sampler: GpuSampler.nearestClamp,
+      )
+      ..setTexture(
         'environment_texture',
         b.environment,
         sampler: GpuSampler.linearClamp,
       )
-      ..setDepth()
+      ..setDepth(compare: GpuCompare.greater)
       ..setBlend(GpuBlend.off)
       ..setCull(GpuCull.none);
     final block = pipeline.uniformBlock('Impostor')!;

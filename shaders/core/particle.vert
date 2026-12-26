@@ -17,7 +17,7 @@ in vec4 params;         // x turn (radians), y facing (0 camera, 1 stretched, 2 
 uniform Particles {
   vec4 camera_right;   // xyz: the camera's x axis in the world
   vec4 camera_y;       // xyz: the camera's y axis in the world
-  vec4 options;        // x: 1 = the scene's depth is bound (soft particles), y: metres per unit of clip z
+  vec4 options;        // x: 1 = the scene's depth is bound (soft particles)
 } particles;
 
 out vec2 v_texcoord;

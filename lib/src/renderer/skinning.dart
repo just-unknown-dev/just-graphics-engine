@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
+import 'package:meta/meta.dart' show internal;
 
 import '../assets/model_data.dart';
 import '../assets/pose.dart';
@@ -168,4 +169,25 @@ final class SkinPalette {
 
   /// Joint rows.
   final Float32List rows;
+
+  int _frame = -10;
+  Float32List? _now, _before;
+
+  /// The rows of the frame before, once [noteMotion] has been called for
+  /// two in a row; [rows] until then.
+  @internal
+  Float32List get rowsBefore => _before ?? rows;
+
+  /// Takes down the pose of frame [frame] (counted one by one).
+  @internal
+  void noteMotion(int frame) {
+    if (frame == _frame) return;
+    final follows = frame == _frame + 1;
+    _frame = frame;
+    final last = _now, spare = _before;
+    final now = spare ?? Float32List(rows.length);
+    now.setAll(0, rows);
+    _now = now;
+    _before = last != null && follows ? last : Float32List.fromList(rows);
+  }
 }

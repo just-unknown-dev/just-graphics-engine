@@ -12,6 +12,11 @@
 * `MeshInstance.uvInMetres`: a box's or a plane's texture laid out by the metre at the size it is drawn, so boxes of every size share a mesh.
 * `ModelUploader.withIndices`: a mesh with other indices over the same vertices, sharing them on the GPU.
 * `Renderer3D.sees`: whether any of a `LodGroup` was in view in the last frame drawn.
+* Many lights: up to 256 point and spot lights in view, where the 8 brightest were used. The view is cut into 16 × 9 × 24 cells, and a surface goes through its own cell's lights alone. `Renderer3D.lights` (`LightSettings3D`) sets how many, and `phone()` what a phone can afford (64). Give lights a `range`: only the 8 brightest without one are used. `stats.lightsDropped` counts what a full cell left out.
+* Point and spot lights cast shadows: `Punctual3DLight.castShadows`. The 16 brightest do, over 48 squares of one texture: a spot light takes one, a point light six. A square is drawn again only when something in it moves. `Renderer3D.lightShadows` (`LightShadowSettings`), `Punctual3DLight.shadowKey` and `shadowNear`, `stats.shadowedLights` and `shadowFaces`.
+* Sun shadows reach 200 m and more: `ShadowSettings.cascades` goes up to 4, and with 3 or 4 the far ones take turns (`farFrames`), so six times the distance costs about a millisecond more in a city.
+* `ShadowSettings.filter` (`ShadowFilter`): `quick` as before, `soft`, or `contact`, sharp where a shadow starts and softer further off.
+* `GpuTextureDesc.kept`: a texture passes draw over, and `GpuPass.setRegion`: the part of the targets a pass draws in.
 * `GpuBufferView.part`: a piece of a view.
 * The example takes `-P impellerBackend=opengles`, to try OpenGL ES on a device that has Vulkan.
 * `testing.dart` loads on the web, without `submitAndWait`; the example's `integration_test/web_gpu_tests.dart` runs the package's GPU tests in a browser.
@@ -26,6 +31,7 @@
 
 ### Fixed
 
+* On Vulkan, a pass that asked to keep what its texture held (`GpuLoad.load`) got the first pass's start instead, so bloom's glow could lose its wider levels, or pick up garbage, on phones.
 * On Vulkan and Metal, texture data is sent to the GPU together, not in a submission for every mip level. A level's models could send hundreds at once, and on a Pixel 8 some of those loads hung the GPU.
 * `readPixels` (`testing.dart`), an impostor's smaller levels and the start-up check of sRGB decoding read a texture back as zeros on Android's OpenGL ES.
 

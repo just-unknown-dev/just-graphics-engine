@@ -18,6 +18,7 @@ import 'gpu_model.dart';
 import 'texture_streaming.dart';
 import 'impostor.dart';
 import 'instance_batch.dart';
+import 'light_grid.dart';
 import 'lighting_3d.dart';
 import 'lod_group.dart';
 import 'occlusion.dart';
@@ -37,6 +38,8 @@ part 'editor_lines.dart';
 part 'frame_uniforms.dart';
 part 'impostor_bake.dart';
 part 'joint_palettes.dart';
+part 'light_pass.dart';
+part 'light_shadows.dart';
 part 'occlusion_pass.dart';
 part 'scene_index.dart';
 part 'particle_pass.dart';
@@ -105,6 +108,19 @@ final class Render3DStats {
 
   /// Point and spot lights used.
   int lights = 0;
+
+  /// How many times a light was left out of a part of the view that
+  /// already had as many as it may ([LightSettings3D.maxPerCell]).
+  int lightsDropped = 0;
+
+  /// Point and spot lights with shadows.
+  int shadowedLights = 0;
+
+  /// Their shadow maps drawn (a point light has six); the others were kept.
+  int shadowFaces = 0;
+
+  /// The sun's shadow maps drawn; the others were kept.
+  int shadowCascades = 0;
 
   /// Joints uploaded.
   int joints = 0;
@@ -183,7 +199,8 @@ final class Render3DStats {
   String toString() =>
       'Render3DStats(draws $drawCalls (shadow $shadowDrawCalls), instances '
       '$instances (skinned $skinnedInstances), casters $shadowCasters, '
-      'triangles $triangles, culled $culled, batches $batches, lights $lights, '
+      'triangles $triangles, culled $culled, batches $batches, lights $lights '
+      '(shadowed $shadowedLights, faces $shadowFaces), cascades $shadowCascades, '
       'joints $joints, particles $particles, ribbon triangles '
       '$ribbonTriangles, depth draws $depthDrawCalls, decals $decals, '
       'projected decals $projectedDecals, lod ${lodLevels.join('/')} culled '
@@ -199,15 +216,20 @@ final class _LitBindings {
     this.frame,
     this.lights,
     this.shadowMap,
-    this.shadowMap2,
+    this.lightShadowMap,
+    this.lightData,
     this.joints,
     this.environment,
   );
 
   final GpuBufferView frame;
   final GpuBufferView lights;
+
+  /// The sun's cascades, the lights' faces and the lights themselves (white
+  /// where there are none).
   final GpuTexture shadowMap;
-  final GpuTexture shadowMap2;
+  final GpuTexture lightShadowMap;
+  final GpuTexture lightData;
 
   /// The environment cube (a black one when there is none).
   final GpuTexture environment;
@@ -223,12 +245,13 @@ final class _BatchUpload {
 }
 
 /// Forward renderer for [Render3DScene]s: physically based lighting from a
-/// sun (with two cascades of shadow maps), up to 8 point/spot lights and a
-/// hemisphere ambient; skinned meshes; a gradient sky; HDR with 4x MSAA and
+/// sun (with up to four cascades of shadow maps), hundreds of point and spot
+/// lights (some with shadows of their own) and a hemisphere ambient; skinned meshes; a gradient sky; HDR with 4x MSAA and
 /// ACES tonemapping where the device can.
 ///
 /// The passes live in parts of this library: the draw lists
-/// (`draw_lists.dart`), the shadow pass (`shadow_pass.dart`), joint
+/// (`draw_lists.dart`), the lights (`light_pass.dart`), the shadow passes
+/// (`shadow_pass.dart` and `light_shadows.dart`), joint
 /// palettes (`joint_palettes.dart`), uniform blocks (`frame_uniforms.dart`),
 /// bloom, tonemapping and FXAA (`post_process_3d.dart`) and an editor's
 /// lines (`editor_lines.dart`).
@@ -443,6 +466,12 @@ final class Renderer3D {
   /// The sun's shadows.
   final ShadowSettings shadows = ShadowSettings();
 
+  /// How many point and spot lights are drawn.
+  final LightSettings3D lights = LightSettings3D();
+
+  /// The shadows of the point and spot lights that cast them.
+  final LightShadowSettings lightShadows = LightShadowSettings();
+
   /// Glow around bright things.
   final BloomSettings bloom = BloomSettings();
 
@@ -503,24 +532,33 @@ final class Renderer3D {
   final Frustum _frustum = Frustum();
   final Vector3 _centre = Vector3.zero();
   final ShadowFitter _fitter = ShadowFitter();
-  final List<ShadowFit> _shadowFits = [ShadowFit(), ShadowFit()];
-  final List<GpuTexture> _shadowMaps = [];
+  final ShadowFit _sunFit = ShadowFit();
+  // The sun's maps where every one is drawn each frame, those of a view
+  // that keeps some, and the ones this frame uses.
+  final _SunMaps _sharedSun = _SunMaps();
+  final Expando<_SunMaps> _keptSun = Expando('sun shadow maps');
+  late _SunMaps _sun = _sharedSun;
+  final _FrameLights _lights = _FrameLights();
+  final _LightShadows _lightShadows = _LightShadows();
+  final List<_DrawQueue> _faceCasters = [];
+  final List<List<_BatchDraw>> _faceBatches = [];
+  final Vector3 _way = Vector3.zero();
+  final Aabb3 _reachBox = Aabb3();
   final List<GpuTexture> _bloomLevels = [];
   int _cascades = 0;
-  double _cascadeSplit = 0;
   final _DrawQueue _opaque = _DrawQueue();
   final _DrawQueue _transparent = _DrawQueue();
   final _DrawQueue _decals = _DrawQueue();
   final _DrawQueue _viewmodelOpaque = _DrawQueue();
   final _DrawQueue _viewmodelTransparent = _DrawQueue();
-  final List<_DrawQueue> _casters = [_DrawQueue(), _DrawQueue()];
+  final List<_DrawQueue> _casters = [for (var i = 0; i < 4; i++) _DrawQueue()];
   // Materials and primitives are numbered afresh each frame, the frame
   // counted over every renderer: two may draw the same ones.
   static int _sortFrames = 0;
   int _sortFrame = -1;
   int _materialsNumbered = 0, _primitivesNumbered = 0;
   final List<_BatchDraw> _batches = [];
-  final List<List<_BatchDraw>> _batchCasters = [[], []];
+  final List<List<_BatchDraw>> _batchCasters = [[], [], [], []];
   // Impostors in view this frame, a draw a batch (or a level's share).
   final List<_BatchDraw> _impostorDraws = [];
   // Batch draws, made once and handed out again each frame.
@@ -564,7 +602,6 @@ final class Renderer3D {
   Float32List _instanceData = Float32List(kBatchInstanceFloats * 256);
   Float32List _skinnedData = Float32List(kSkinnedInstanceFloats * 16);
   final _UniformWriters _writers = _UniformWriters();
-  final _LightRanking _ranking = _LightRanking();
 
   // Renderer bookkeeping kept off the objects it draws, so two renderers
   // (two devices) never mix theirs: a material's uniform block, a batch's
@@ -581,6 +618,8 @@ final class Renderer3D {
   // than the GPU runs them (an editor's views, each a frame) each have
   // their own.
   final List<GpuTexture> _spareJoints = [];
+  // Light textures, the same way.
+  final List<GpuTexture> _spareLightData = [];
   int _inFlight = 0;
 
   /// Whether particles with a softness fade out before what is behind
@@ -799,11 +838,17 @@ final class Renderer3D {
 
     _collect(scene, view);
     // what was seen too small read in, what was not needed dropped
-    textureStreaming.update(_lodFrame, (t, levels) => uploader.textureOf(levels, srgb: t.format.isSrgb));
-    _fitShadows(scene, view);
+    textureStreaming.update(
+      _lodFrame,
+      (t, levels) => uploader.textureOf(levels, srgb: t.format.isSrgb),
+    );
+    _pickLights(scene, view);
+    _fitShadows(scene, view, surface);
+    _fitLightShadows(scene, view);
     final joints = skinning == SkinningMode.texture
         ? _packPalettes(scene)
         : null;
+    final lightData = _packLights();
 
     GpuSurfaceFrame? target;
     GpuCommands? commands;
@@ -811,7 +856,7 @@ final class Renderer3D {
       final frameUniforms = device.frameData(
         _frameBlock(scene, view, toDisplay: !hdr, shadowed: _cascades > 0),
       );
-      final lightUniforms = device.frameData(_lightsBlock(scene, view));
+      final lightUniforms = device.frameData(_lightsBlock());
       target = surface.acquire();
       commands = device.commands();
       _record(
@@ -820,6 +865,7 @@ final class Renderer3D {
         scene,
         view,
         joints,
+        lightData,
         frameUniforms,
         lightUniforms,
         width,
@@ -829,7 +875,8 @@ final class Renderer3D {
       target?.discard();
       commands?.abandon();
       targets.endFrame(frame: frame);
-      if (joints != null) _returnJoints(joints);
+      _returnFloats(joints, lightData);
+      _forgetShadowMaps();
       rethrow;
     }
 
@@ -844,7 +891,7 @@ final class Renderer3D {
       done.then(
         (_) {
           _inFlight--;
-          if (joints != null) _returnJoints(joints);
+          _returnFloats(joints, lightData);
         },
         onError: (Object _) {
           _inFlight--;
@@ -852,6 +899,15 @@ final class Renderer3D {
       ),
     );
     return done;
+  }
+
+  /// What the kept shadow maps hold is not known any more: a frame that
+  /// was to draw into them was not drawn.
+  void _forgetShadowMaps() {
+    _lightShadows.clear();
+    _sun
+      ..kept = null
+      ..held = 0;
   }
 
   /// Records a frame's passes: shadow maps, the scene, the sky, lines,
@@ -862,6 +918,7 @@ final class Renderer3D {
     Render3DScene scene,
     Render3DView view,
     GpuTexture? joints,
+    GpuTexture? lightData,
     GpuBufferView frameUniforms,
     GpuBufferView lightUniforms,
     int width,
@@ -870,24 +927,15 @@ final class Renderer3D {
     final caps = device.caps;
     final hdr = _hdr;
     final samples = msaa && caps.msaa ? 4 : 1;
-    _shadowMaps.clear();
-    for (var c = 0; c < _cascades; c++) {
-      _shadowMaps.add(
-        _shadowPass(
-          commands,
-          joints,
-          _shadowFits[c],
-          _casters[c],
-          _batchCasters[c],
-        ),
-      );
-    }
+    final sunMap = _cascades > 0 ? _sunShadowPass(commands, joints) : null;
+    _lightShadowPass(commands, joints);
     final env = scene.environment;
     final bindings = _LitBindings(
       frameUniforms,
       lightUniforms,
-      _shadowMaps.isEmpty ? defaults.white : _shadowMaps[0],
-      _shadowMaps.length > 1 ? _shadowMaps[1] : defaults.white,
+      sunMap ?? defaults.white,
+      _lightShadows.atlas ?? defaults.white,
+      lightData ?? defaults.white,
       joints,
       env.map?.texture ?? defaults.blackCube,
     );
@@ -1002,7 +1050,8 @@ final class Renderer3D {
         ),
         bindings.lights,
         bindings.shadowMap,
-        bindings.shadowMap2,
+        bindings.lightShadowMap,
+        bindings.lightData,
         joints,
         bindings.environment,
       );
@@ -1072,6 +1121,10 @@ final class Renderer3D {
       ..culled = 0
       ..batches = 0
       ..lights = 0
+      ..lightsDropped = 0
+      ..shadowedLights = 0
+      ..shadowFaces = 0
+      ..shadowCascades = 0
       ..joints = 0
       ..particles = 0
       ..ribbonTriangles = 0

@@ -327,7 +327,8 @@ final class Render3DScene {
   /// The sun.
   final Directional3DLight sun = Directional3DLight();
 
-  /// Point and spot lights (the 8 that matter most to a frame are used).
+  /// Point and spot lights: as many as [Renderer3D.lights] allows light a
+  /// frame, the brightest at the camera first.
   final List<Punctual3DLight> lights = [];
 
   /// Sky and ambient.

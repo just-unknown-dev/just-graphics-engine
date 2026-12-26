@@ -6,8 +6,6 @@
 // lighting.glsl lights every surface, by the normals the pictures hold.
 
 in vec3 v_world;
-in vec4 v_shadow;
-in vec4 v_shadow2;
 in vec4 v_local_ab;
 in vec2 v_local_c;
 flat in vec4 v_cell_ab;
@@ -64,7 +62,9 @@ void main() {
     vec3 v = normalize(frame.camera_position.xyz - v_world);
     color = base * (0.55 + 0.45 * abs(dot(n, v)));
   } else {
-    color = shade(base, n, 0.0, roughness, 1.0);
+    // Shadows looked up a little toward the camera, off the card.
+    vec3 off = normalize(frame.camera_position.xyz - v_world);
+    color = shade(base, n, off, 0.0, roughness, 1.0);
   }
   frag_color = finish(color, 1.0);
 }

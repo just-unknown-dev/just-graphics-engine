@@ -342,10 +342,11 @@ extension _DrawLists on Renderer3D {
         sampler: GpuSampler.nearestClamp,
       )
       ..setTexture(
-        'shadow_texture_2',
-        b.shadowMap2,
+        'light_shadow_texture',
+        b.lightShadowMap,
         sampler: GpuSampler.nearestClamp,
       )
+      ..setTexture('light_data', b.lightData, sampler: GpuSampler.nearestClamp)
       ..setTexture(
         'environment_texture',
         b.environment,

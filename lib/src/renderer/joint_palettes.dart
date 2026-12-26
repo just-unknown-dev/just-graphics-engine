@@ -34,6 +34,9 @@ extension _JointPalettes on Renderer3D {
     takeAll(_viewmodelOpaque);
     takeAll(_viewmodelTransparent);
     _casters.forEach(takeAll);
+    for (var i = 0; i < _lightShadows.toDraw.length; i++) {
+      takeAll(_faceCasters[i]);
+    }
     for (final overlay in scene.overlays) {
       take(overlay.skin, overlay.primitive);
     }
@@ -53,9 +56,20 @@ extension _JointPalettes on Renderer3D {
       _jointData.setAll(_paletteTexels[palette]! * 4, palette.rows);
       stats.joints += palette.jointCount;
     }
+    return _floatTexture(_spareJoints, width, height, _jointData);
+  }
+
+  /// A [width] × [height] texture of the first floats of [data], one of
+  /// [spares] where there is one that size.
+  GpuTexture _floatTexture(
+    List<GpuTexture> spares,
+    int width,
+    int height,
+    Float32List data,
+  ) {
     GpuTexture? texture;
-    while (texture == null && _spareJoints.isNotEmpty) {
-      final spare = _spareJoints.removeLast();
+    while (texture == null && spares.isNotEmpty) {
+      final spare = spares.removeLast();
       if (spare.desc.height == height) texture = spare;
     }
     texture ??= device.createTexture(
@@ -66,13 +80,16 @@ extension _JointPalettes on Renderer3D {
         storage: GpuStorage.host,
       ),
     );
-    texture.upload(_jointData.buffer.asByteData(0, floats * 4));
+    texture.upload(data.buffer.asByteData(0, width * height * 16));
     return texture;
   }
 
-  /// [joints] is free to write again: the GPU has finished with it, or
-  /// never got it.
-  void _returnJoints(GpuTexture joints) {
-    if (_spareJoints.length < 4) _spareJoints.add(joints);
+  /// The textures of a frame the GPU has finished with, or never got, are
+  /// free to write again.
+  void _returnFloats(GpuTexture? joints, GpuTexture? lightData) {
+    if (joints != null && _spareJoints.length < 4) _spareJoints.add(joints);
+    if (lightData != null && _spareLightData.length < 4) {
+      _spareLightData.add(lightData);
+    }
   }
 }

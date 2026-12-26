@@ -25,26 +25,7 @@ in vec4 normal_1;
 in vec4 normal_2;
 in vec4 skin;   // x: first texel of this instance's palette
 
-uniform Frame {
-  mat4 view_projection;
-  vec4 camera_position;
-  vec4 sun_direction;
-  vec4 sun_color;
-  vec4 ambient_sky;
-  vec4 ambient_ground;
-  vec4 options;
-  mat4 light_view_projection;
-  vec4 shadow;
-  vec4 fog;          // rgb: colour (linear); a: density per metre (0 = none)
-  vec4 fog_params;   // x: where fog starts, metres from the camera
-  mat4 light_view_projection_2;  // the second shadow cascade's
-  vec4 cascade;      // x: where it takes over (view depth), y: cascades,
-                     // z: its normal offset, w: its depth bias
-  vec4 camera_forward;
-  vec4 ibl;             // x: reflection strength (0 = the hemisphere), y: blurriest level, z: 1 = SH diffuse
-  vec4 sh[9];           // diffuse light as spherical harmonics, rgb each
-  vec4 clip_plane;      // a slice: xyz its normal, w how far; nothing beyond it is drawn (xyz 0: none)
-} frame;
+#include "shaders/core/frame.glsl"
 
 uniform sampler2D joint_texture;
 
@@ -53,8 +34,6 @@ out vec3 v_normal;
 out vec4 v_tangent;
 out vec2 v_texcoord;
 out vec4 v_color;
-out vec4 v_shadow;
-out vec4 v_shadow2;
 // A level of detail's screen-door fade (normal_0.w): above 0 fading in,
 // below 0 fading out, 0 whole.
 flat out float v_fade;
@@ -94,8 +73,5 @@ void main() {
   v_tangent = vec4(mat3(model) * (joint3 * tangent.xyz), tangent.w);
   v_texcoord = texcoord;
   v_color = vec4(color.rgb * instance_tint(normal_1.w), color.a);
-  vec3 n = normalize(v_normal + vec3(1e-6));
-  v_shadow = frame.light_view_projection * vec4(world.xyz + n * frame.shadow.y, 1.0);
-  v_shadow2 = frame.light_view_projection_2 * vec4(world.xyz + n * frame.cascade.z, 1.0);
   v_fade = normal_0.w;
 }

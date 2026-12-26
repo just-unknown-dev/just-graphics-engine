@@ -229,6 +229,7 @@ final class _NullCommands implements GpuCommands {
 
   @override
   GpuPass beginPass(GpuRenderTargets targets) {
+    assert(debugLoadsAsKept(targets));
     if (_device.record) {
       _device.log.add(
         'pass ${targets.color.length} colour${targets.depth == null ? '' : ' +depth'}',
@@ -308,6 +309,10 @@ final class _NullPass implements GpuPass {
 
   @override
   void setTopology(GpuTopology topology) => _log('topology ${topology.name}');
+
+  @override
+  void setRegion(int x, int y, int width, int height) =>
+      _log('region $x $y $width $height');
 
   @override
   void draw(int vertexCount, {int instances = 1}) =>

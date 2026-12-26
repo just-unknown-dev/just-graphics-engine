@@ -18,37 +18,6 @@ final class _UniformWriters {
   }
 }
 
-/// The point and spot lights that matter most to a frame: the 8 brightest
-/// for their distance to the camera, brightest first. Kept between frames
-/// so ranking allocates nothing.
-final class _LightRanking {
-  static const int slots = 8;
-
-  final List<Punctual3DLight?> lights = List.filled(slots, null);
-  final Float64List _weights = Float64List(slots);
-  int count = 0;
-
-  void rank(List<Punctual3DLight> all, Vector3 eye) {
-    count = 0;
-    for (final light in all) {
-      final weight =
-          light.intensity / (1 + light.position.distanceToSquared(eye));
-      if (count == slots && weight <= _weights[slots - 1]) continue;
-      var i = count < slots ? count++ : slots - 1;
-      while (i > 0 && _weights[i - 1] < weight) {
-        _weights[i] = _weights[i - 1];
-        lights[i] = lights[i - 1];
-        i--;
-      }
-      _weights[i] = weight;
-      lights[i] = light;
-    }
-    for (var i = count; i < slots; i++) {
-      lights[i] = null;
-    }
-  }
-}
-
 /// The texture transform a material's maps share (`KHR_texture_transform`):
 /// the base colour's, or the first map that has one; none otherwise.
 TextureRef _textureTransformOf(Material3DData m) {
@@ -146,83 +115,43 @@ extension _FrameUniforms on Renderer3D {
         );
       }
     }
+    // The filter goes for every light's shadows.
+    w.vec4(
+      at('shadow'),
+      shadowed ? shadows.strength.clamp(0.0, 1.0) : 0,
+      shadows.filter.index.toDouble(),
+      shadows.softness,
+      shadows.maxBlur,
+    );
     if (shadowed) {
-      final fit = _shadowFits[0];
-      w
-        ..matrix4(at('light_view_projection'), fit.viewProjection)
-        ..vec4(
-          at('shadow'),
-          shadows.strength.clamp(0.0, 1.0),
-          shadows.normalOffsetTexels * fit.texelSize,
-          1 / shadows.mapSize,
-          shadows.depthBias / fit.depthRange,
-        );
-      if (_cascades > 1) {
-        final far = _shadowFits[1];
-        w
-          ..matrix4(at('light_view_projection_2'), far.viewProjection)
-          ..vec4(
-            at('cascade'),
-            _cascadeSplit,
-            2,
-            shadows.normalOffsetTexels * far.texelSize,
-            shadows.depthBias / far.depthRange,
-          );
-      } else {
-        w.vec4(at('cascade'), 0, 1, 0, 0);
+      final last = _cascades - 1;
+      void each(String member, double Function(ShadowFit fit, int c) of) {
+        double value(int c) => c > last ? 0 : of(_sun.fits[c], c);
+        w.vec4(at(member), value(0), value(1), value(2), value(3));
       }
-    }
-    return w.bytes;
-  }
 
-  ByteData _lightsBlock(Render3DScene scene, Render3DView view) {
-    final block = _pipelines[Renderer3DPipelines.lit].uniformBlock('Lights')!;
-    final w = _writers.of(block);
-    int at(String member) => block.offsetOf(member)!;
-    final ranking = _ranking..rank(scene.lights, view.cameraPosition);
-    final used = ranking.count;
-    stats.lights = used;
-    final positions = at('position_range');
-    final colors = at('color');
-    final directions = at('direction');
-    final cones = at('cone');
-    w.vec4(at('count'), used.toDouble(), 0, 0, 0);
-    for (var i = 0; i < used; i++) {
-      final l = ranking.lights[i]!;
+      final projections = at('cascade_projection');
+      for (var c = 0; c <= last; c++) {
+        w.matrix4(projections + c * 64, _sun.fits[c].viewProjection);
+      }
+      each('cascade_split', (_, c) => _sun.ends[c]);
+      each(
+        'cascade_offset',
+        (fit, _) => shadows.normalOffsetTexels * fit.texelSize,
+      );
+      each('cascade_bias', (fit, _) => shadows.depthBias / fit.depthRange);
+      each('cascade_width', (fit, _) => fit.radius * 2);
+      each('cascade_depth', (fit, _) => fit.depthRange);
+      final end = _sun.ends[last];
       w
         ..vec4(
-          positions + i * 16,
-          l.position.x,
-          l.position.y,
-          l.position.z,
-          l.range ?? 0,
+          at('cascade_map'),
+          shadows.mapSize.toDouble(),
+          _cascades.toDouble(),
+          0,
+          0,
         )
-        ..vec4(
-          colors + i * 16,
-          l.color.$1 * l.intensity,
-          l.color.$2 * l.intensity,
-          l.color.$3 * l.intensity,
-          0,
-        );
-      final spot = l.kind == Light3DKind.spot;
-      w.vec4(
-        directions + i * 16,
-        l.direction.x,
-        l.direction.y,
-        l.direction.z,
-        spot ? 1 : 0,
-      );
-      if (spot) {
-        final cosOuter = math.cos(l.outerConeAngle);
-        final cosInner = math.cos(l.innerConeAngle);
-        w.vec4(
-          cones + i * 16,
-          cosOuter,
-          1 / math.max(1e-4, cosInner - cosOuter),
-          0,
-          0,
-        );
-      }
+        ..vec4(at('shadow_fade'), end * 0.9, 1 / (end * 0.1), 0, 0);
     }
     return w.bytes;
   }

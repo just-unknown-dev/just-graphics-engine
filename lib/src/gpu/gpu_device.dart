@@ -87,6 +87,7 @@ final class GpuTextureDesc {
     this.cube = false,
     this.renderTarget = false,
     this.shaderRead = true,
+    this.kept = false,
   });
 
   /// Width in pixels.
@@ -116,6 +117,12 @@ final class GpuTextureDesc {
   /// Whether shaders can sample it.
   final bool shaderRead;
 
+  /// Whether passes draw over what it holds ([GpuLoad.load]) — all of them:
+  /// Impeller's Vulkan backend starts every pass into a texture as it did
+  /// the first, whatever the others ask for. A new one holds nothing in
+  /// particular, so the first pass covers what is read.
+  final bool kept;
+
   /// Mip levels for a full chain of a [width] × [height] texture.
   static int fullMipCount(int width, int height) {
     var size = width > height ? width : height;
@@ -139,6 +146,7 @@ final class GpuTextureDesc {
         cube: cube,
         renderTarget: renderTarget,
         shaderRead: shaderRead,
+        kept: kept,
       );
 
   @override
@@ -152,7 +160,8 @@ final class GpuTextureDesc {
       other.samples == samples &&
       other.cube == cube &&
       other.renderTarget == renderTarget &&
-      other.shaderRead == shaderRead;
+      other.shaderRead == shaderRead &&
+      other.kept == kept;
 
   @override
   int get hashCode => Object.hash(
@@ -165,6 +174,7 @@ final class GpuTextureDesc {
     cube,
     renderTarget,
     shaderRead,
+    kept,
   );
 
   @override
@@ -286,7 +296,8 @@ final class GpuColorTarget {
   /// What is drawn into.
   final GpuTexture texture;
 
-  /// How it starts.
+  /// How it starts: [GpuLoad.load] for a [GpuTextureDesc.kept] texture, and
+  /// only for one.
   final GpuLoad load;
 
   /// What is kept.
@@ -303,6 +314,20 @@ final class GpuColorTarget {
 
   /// Slice (cube face) drawn into.
   final int slice;
+}
+
+/// That each colour target starts as its texture may (backends check it, in
+/// debug builds).
+bool debugLoadsAsKept(GpuRenderTargets targets) {
+  for (final c in targets.color) {
+    assert(
+      c.texture.desc.kept == (c.load == GpuLoad.load),
+      'A pass keeps what a texture holds (GpuLoad.load) when, and only when, '
+      'it was made to be kept (GpuTextureDesc.kept): ${c.texture.desc}, '
+      '${c.load}.',
+    );
+  }
+  return true;
 }
 
 /// The depth (and stencil) attachment.
@@ -399,6 +424,11 @@ abstract interface class GpuPass {
 
   /// What vertices form.
   void setTopology(GpuTopology topology);
+
+  /// Draws into this rectangle of the targets alone, pixels from their top
+  /// left corner: clip space covers it, and nothing is drawn outside it. A
+  /// pass starts with all of them.
+  void setRegion(int x, int y, int width, int height);
 
   /// Draws [vertexCount] vertices, [instances] times.
   void draw(int vertexCount, {int instances = 1});

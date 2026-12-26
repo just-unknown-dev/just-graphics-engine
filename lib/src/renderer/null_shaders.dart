@@ -27,6 +27,7 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
       'options': 16,
     }),
   },
+  'FarFragment': const {},
   'FullscreenVertex': const {},
   'SkyFragment': {
     'Sky': const NullUniformBlock('Sky', 192, {
@@ -98,7 +99,7 @@ const _particles = NullUniformBlock('Particles', 48, {
   'options': 32,
 });
 
-const _frame = NullUniformBlock('Frame', 576, {
+const _frame = NullUniformBlock('Frame', 768, {
   'view_projection': 0,
   'camera_position': 64,
   'sun_direction': 80,
@@ -106,26 +107,35 @@ const _frame = NullUniformBlock('Frame', 576, {
   'ambient_sky': 112,
   'ambient_ground': 128,
   'options': 144,
-  'light_view_projection': 160,
-  'shadow': 224,
-  'fog': 240,
-  'fog_params': 256,
-  'light_view_projection_2': 272,
-  'cascade': 336,
-  'camera_forward': 352,
-  'ibl': 368,
-  'sh': 384,
-  'clip_plane': 528,
+  'cascade_projection': 160,
+  'cascade_split': 416,
+  'cascade_offset': 432,
+  'cascade_bias': 448,
+  'cascade_width': 464,
+  'cascade_depth': 480,
+  'cascade_map': 496,
+  'shadow': 512,
+  'shadow_fade': 528,
+  'fog': 544,
+  'fog_params': 560,
+  'camera_forward': 576,
+  'ibl': 592,
+  'sh': 608,
+  'clip_plane': 752,
 });
 
 const _shadow = NullUniformBlock('Shadow', 64, {'light_view_projection': 0});
 
-const _lights = NullUniformBlock('Lights', 528, {
+const _lights = NullUniformBlock('Lights', 592, {
   'count': 0,
-  'position_range': 16,
-  'color': 144,
-  'direction': 272,
-  'cone': 400,
+  'slices': 16,
+  'clip_x': 32,
+  'clip_y': 48,
+  'clip_w': 64,
+  'position_range': 80,
+  'color': 208,
+  'direction': 336,
+  'cone': 464,
 });
 
 const _material = NullUniformBlock('Material', 112, {

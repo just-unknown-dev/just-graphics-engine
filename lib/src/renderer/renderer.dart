@@ -16,6 +16,7 @@ export 'texture_streaming.dart';
 export 'hlod.dart';
 export 'impostor.dart';
 export 'instance_batch.dart';
+export 'light_grid.dart' show LightGrid;
 export 'lighting_3d.dart';
 export 'morph_deformer.dart';
 export 'null_shaders.dart';

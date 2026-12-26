@@ -1095,6 +1095,7 @@ final class _Commands implements GpuCommands {
 
   @override
   GpuPass beginPass(GpuRenderTargets targets) {
+    assert(debugLoadsAsKept(targets));
     final pass = _Pass(_context, targets);
     _passes.add(pass);
     return pass;
@@ -1322,6 +1323,15 @@ final class _Pass implements GpuPass {
   }
 
   @override
+  void setRegion(int x, int y, int width, int height) => _calls.add(() {
+    // A texture's first row is the top of the picture: no turning round.
+    _context.gl
+      ..enable(GlConst.scissorTest)
+      ..scissor(x, y, width, height)
+      ..viewport(x, y, width, height);
+  });
+
+  @override
   void setTopology(GpuTopology topology) => _mode = switch (topology) {
     GpuTopology.triangles => GlConst.triangles,
     GpuTopology.triangleStrip => GlConst.triangleStrip,
@@ -1435,6 +1445,8 @@ final class _Pass implements GpuPass {
     for (final call in _calls) {
       call();
     }
+    // A region holds clears and copies back too.
+    gl.disable(GlConst.scissorTest);
 
     // Resolve, then drop what is not kept.
     final done = <JSNumber>[];

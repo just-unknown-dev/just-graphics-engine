@@ -103,6 +103,8 @@ extension _PostProcess on Renderer3D {
           height: h,
           format: GpuFormat.rgba16f,
           renderTarget: true,
+          // The next smaller one is added to it on the way back up.
+          kept: true,
         ),
       );
       final u = _writers.of(downBlock)
@@ -115,7 +117,7 @@ extension _PostProcess on Renderer3D {
           0,
         );
       commands.beginPass(
-          GpuRenderTargets([GpuColorTarget(target, load: GpuLoad.dontCare)]),
+          GpuRenderTargets([GpuColorTarget(target, load: GpuLoad.load)]),
         )
         ..setPipeline(down)
         ..setUniforms('BloomDown', device.frameData(u.bytes))

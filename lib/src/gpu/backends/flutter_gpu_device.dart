@@ -359,6 +359,10 @@ final class _Texture implements GpuTexture {
   @override
   final GpuTextureDesc desc;
 
+  /// Whether a pass that keeps what it holds may draw into it
+  /// ([_Commands._firstPassInto]).
+  bool primed = false;
+
   @override
   void upload(ByteData data, {int mipLevel = 0, int slice = 0}) {
     final uploads = _uploads;
@@ -465,8 +469,10 @@ final class _Commands implements GpuCommands {
 
   @override
   GpuPass beginPass(GpuRenderTargets targets) {
+    assert(debugLoadsAsKept(targets));
     final buffer = _context.createCommandBuffer();
     _buffers.add(buffer);
+    _firstPassInto(targets, buffer);
     return _Pass(
       buffer.createRenderPass(
         gpu.RenderTarget(
@@ -478,6 +484,50 @@ final class _Commands implements GpuCommands {
       ),
     );
   }
+
+  /// What a texture drawn into needs once, as Impeller keeps the first
+  /// pass's Vulkan render pass and framebuffer for every later one into it.
+  void _firstPassInto(GpuRenderTargets targets, gpu.CommandBuffer buffer) {
+    // The framebuffer goes on naming the first pass's other attachments:
+    // those live as long as the texture does.
+    final first = targets.color.first;
+    final frame = (first.resolve ?? first.texture) as _Texture;
+    final into = (first.mipLevel, first.slice, first.texture.desc.samples);
+    (_attached[frame.native] ??= {})[into] ??= [
+      for (final c in targets.color) ...[
+        (c.texture as _Texture).native,
+        (c.resolve as _Texture?)?.native,
+      ],
+      (targets.depth?.texture as _Texture?)?.native,
+    ];
+    if (_apiOf(_context) != GpuApi.vulkan) return;
+    // A pass that keeps what a texture holds takes it as it finds it, and
+    // a texture nothing was put in yet is taken as holding nothing, for
+    // good: a pixel copied in first makes it one that holds something.
+    for (final c in targets.color) {
+      if (c.load != GpuLoad.load) continue;
+      final texture = c.texture as _Texture;
+      if (texture.primed) continue;
+      texture.primed = true;
+      final format = texture.native.format;
+      buffer.copyTextureToTexture(
+        gpu.TextureRegion(
+          _pixels[format] ??= _context.createTexture(
+            gpu.StorageMode.devicePrivate,
+            1,
+            1,
+            format: format,
+          ),
+        ),
+        gpu.TextureDestinationRegion(texture.native),
+      );
+    }
+  }
+
+  static final Expando<Map<(int, int, int), List<Object?>>> _attached = Expando(
+    'attachments',
+  );
+  static final Map<gpu.PixelFormat, gpu.Texture> _pixels = {};
 
   @override
   Future<bool> submit({GpuSurfaceFrame? present}) {
@@ -775,6 +825,11 @@ final class _Pass implements GpuPass {
       GpuTopology.points => gpu.PrimitiveType.point,
     });
   }
+
+  @override
+  void setRegion(int x, int y, int width, int height) => native
+    ..setViewport(gpu.Viewport(x: x, y: y, width: width, height: height))
+    ..setScissor(gpu.Scissor(x: x, y: y, width: width, height: height));
 
   @override
   void draw(int vertexCount, {int instances = 1}) =>

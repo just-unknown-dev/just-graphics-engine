@@ -3,6 +3,10 @@
         "type": "fragment",
         "file": "shaders/core/color.frag"
     },
+    "FarFragment": {
+        "type": "fragment",
+        "file": "shaders/core/far.frag"
+    },
     "LitVertex": {
         "type": "vertex",
         "file": "shaders/core/lit.vert"

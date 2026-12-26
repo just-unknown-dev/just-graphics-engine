@@ -177,11 +177,15 @@ void main() {
         );
         expect(
           device.log.where(
-            (l) => l.startsWith('texture GpuTextureDesc(2048x2048 r32f'),
+            (l) => l.startsWith('texture GpuTextureDesc(4096x2048 r32f'),
           ),
-          hasLength(2),
+          hasLength(1),
+          reason: 'one atlas, a square each',
         );
-        expect(device.log, contains('texture shadow_texture_2'));
+        expect(device.log.where((l) => l.startsWith('region')), [
+          'region 0 0 2048 2048',
+          'region 2048 0 2048 2048',
+        ]);
         expect(renderer.stats.shadowDrawCalls, 2);
         // Each cube counted in the cascades whose box holds it.
         expect(renderer.stats.shadowCasters, inInclusiveRange(2, 4));

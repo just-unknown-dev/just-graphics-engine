@@ -13,8 +13,6 @@ in vec3 v_normal;
 in vec4 v_tangent;
 in vec2 v_texcoord;
 in vec4 v_color;
-in vec4 v_shadow;
-in vec4 v_shadow2;
 flat in float v_fade;
 
 #include "shaders/core/lighting.glsl"
@@ -153,7 +151,7 @@ void main() {
       roughness = clamp(material.params.y * mr.g, 0.089, 1.0);
       occlusion = mix(1.0, texture(occlusion_texture, uv).r, material.params.w);
     }
-    color = shade(base.rgb, n, metallic, roughness, occlusion);
+    color = shade(base.rgb, n, face, metallic, roughness, occlusion);
   }
 
   if (!layered) {

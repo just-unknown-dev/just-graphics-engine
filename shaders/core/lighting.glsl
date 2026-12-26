@@ -2,49 +2,21 @@
 // meshes, impostors): glTF metallic-roughness PBR (the BRDF Filament uses:
 // GGX distribution, height-correlated Smith visibility, Schlick Fresnel,
 // Lambert diffuse), lit by one directional sun with its shadow cascades,
-// up to MAX_LIGHTS point/spot lights and a hemispherical ambient — or,
-// given an environment map, its spherical harmonics and prefiltered
-// reflections; then fog, and tonemapping where the target is not HDR.
+// the point and spot lights that reach it (lights.glsl) with theirs, and a
+// hemispherical ambient — or, given an environment map, its spherical
+// harmonics and prefiltered reflections; then fog, and tonemapping where
+// the target is not HDR.
 //
-// The including shader declares, before including this, the varyings it
-// reads: v_world (the surface's world position), v_shadow and v_shadow2
-// (its place in each shadow cascade).
+// The including shader declares, before including this, the varying it
+// reads: v_world (the surface's world position).
 //
 // World axes are the engine's: +Y is down, so "up" is -Y.
 
-uniform Frame {
-  mat4 view_projection;
-  vec4 camera_position;
-  vec4 sun_direction;   // xyz: the way the light travels; w: 1 when on
-  vec4 sun_color;       // rgb * intensity
-  vec4 ambient_sky;
-  vec4 ambient_ground;
-  vec4 options;         // x: exposure, y: 1 = tonemapped sRGB, z: 1 = unlit view
-  mat4 light_view_projection;
-  vec4 shadow;          // x: strength (0 = off), y: normal offset, z: texel (uv), w: bias
-  vec4 fog;             // rgb: colour (linear); a: density per metre (0 = none)
-  vec4 fog_params;      // x: where fog starts, metres from the camera
-  mat4 light_view_projection_2;
-  vec4 cascade;         // x: second cascade from (view depth), y: cascades, z/w: its offset, bias
-  vec4 camera_forward;
-  vec4 ibl;             // x: reflection strength (0 = the hemisphere), y: blurriest level, z: 1 = SH diffuse
-  vec4 sh[9];           // diffuse light as spherical harmonics, rgb each
-  vec4 clip_plane;      // a slice: xyz its normal, w how far; nothing beyond it is drawn (xyz 0: none)
-} frame;
+#include "shaders/core/frame.glsl"
 
-#define MAX_LIGHTS 8
-uniform Lights {
-  vec4 count;                        // x: lights in use
-  vec4 position_range[MAX_LIGHTS];   // xyz, w: range (0 = unlimited)
-  vec4 color[MAX_LIGHTS];            // rgb * intensity
-  vec4 direction[MAX_LIGHTS];        // xyz: spot axis (light travels); w: 1 = spot
-  vec4 cone[MAX_LIGHTS];             // x: cos(outer), y: 1 / (cos(inner) - cos(outer))
-} lights;
+#include "shaders/core/lights.glsl"
+#include "shaders/core/shadows.glsl"
 
-// The sun's shadow map: depth (0..1 along the light) in red.
-uniform sampler2D shadow_texture;
-// The second cascade's (white when there is one cascade).
-uniform sampler2D shadow_texture_2;
 // The surroundings, each smaller level blurred for a rougher surface.
 uniform samplerCube environment_texture;
 
@@ -112,37 +84,6 @@ vec3 env_brdf(vec3 f0, float roughness, float n_dot_v) {
   return f0 * ab.x + ab.y;
 }
 
-// How much sunlight reaches this fragment: 1 lit, 0 in shadow. 3x3
-// percentage-closer filtering over the shadow map's texels.
-float shadow_lookup(vec4 position, float bias, bool second) {
-  vec3 p = position.xyz / position.w;
-  // Engine clip space has y down; texture v = 0 is the top row.
-  vec2 uv = p.xy * 0.5 + 0.5;
-  if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0 || p.z >= 1.0) {
-    return 1.0;
-  }
-  float depth = p.z - bias;
-  float lit = 0.0;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 at = uv + vec2(float(x), float(y)) * frame.shadow.z;
-      float stored = second ? texture(shadow_texture_2, at).r : texture(shadow_texture, at).r;
-      lit += depth <= stored ? 1.0 : 0.0;
-    }
-  }
-  return lit / 9.0;
-}
-
-float sun_visibility() {
-  if (frame.shadow.x <= 0.0) return 1.0;
-  float view_depth = dot(v_world - frame.camera_position.xyz, frame.camera_forward.xyz);
-  bool second = frame.cascade.y > 1.5 && view_depth > frame.cascade.x;
-  float lit = second
-      ? shadow_lookup(v_shadow2, frame.cascade.w, true)
-      : shadow_lookup(v_shadow, frame.shadow.w, false);
-  return mix(1.0, lit, frame.shadow.x);
-}
-
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
@@ -177,37 +118,77 @@ bool sliced_away() {
          dot(v_world, frame.clip_plane.xyz) > frame.clip_plane.w;
 }
 
+// A surface as the lights see it.
+struct Surface {
+  vec3 n;         // its normal, its bumps too
+  vec3 off;       // the way off it, for looking shadows up
+  vec3 v;         // to the camera
+  vec3 diffuse;
+  vec3 f0;
+  float roughness;
+};
+
+// What one point or spot light, its members as in the Lights block, adds.
+vec3 punctual(vec4 position_range, vec4 color, vec4 direction, vec4 cone, Surface s) {
+  vec3 to_light = position_range.xyz - v_world;
+  float distance_sq = max(dot(to_light, to_light), 1e-4);
+  vec3 l = to_light * inversesqrt(distance_sq);
+  float attenuation = 1.0 / distance_sq;
+  float range = position_range.w;
+  if (range > 0.0) {
+    float r = distance_sq / (range * range);
+    float window = clamp(1.0 - r * r, 0.0, 1.0);
+    attenuation *= window * window;
+  }
+  if (direction.w > 0.5) {
+    float cd = dot(normalize(direction.xyz), -l);
+    float t = clamp((cd - cone.x) * cone.y, 0.0, 1.0);
+    attenuation *= t * t;
+  }
+  if (attenuation <= 0.0 || dot(s.n, l) <= 0.0) return vec3(0.0);
+  if (cone.z > 0.5) {
+    attenuation *= mix(1.0, light_visibility(cone.z, cone.w > 0.5, v_world, -to_light, s.off), color.a);
+  }
+  return brdf(s.n, s.v, l, color.rgb * attenuation, s.diffuse, s.f0, s.roughness);
+}
+
 // The light leaving a surface of [base] colour facing [n] at v_world toward
-// the camera: the sun (its shadow too), the lights, and the ambient.
-vec3 shade(vec3 base, vec3 n, float metallic, float roughness, float occlusion) {
+// the camera: the sun and the lights (their shadows too), and the ambient.
+// [off] is the way off the surface, without its bumps.
+vec3 shade(vec3 base, vec3 n, vec3 off, float metallic, float roughness, float occlusion) {
   vec3 diffuse_color = base * (1.0 - metallic);
   vec3 f0 = mix(vec3(0.04), base, metallic);
   vec3 v = normalize(frame.camera_position.xyz - v_world);
+  float view_depth = dot(v_world - frame.camera_position.xyz, frame.camera_forward.xyz);
 
   vec3 color = vec3(0.0);
   if (frame.sun_direction.w > 0.5) {
-    color += brdf(n, v, -normalize(frame.sun_direction.xyz),
-                  frame.sun_color.rgb * sun_visibility(), diffuse_color, f0, roughness);
+    vec3 l = -normalize(frame.sun_direction.xyz);
+    if (dot(n, l) > 0.0) {
+      color += brdf(n, v, l, frame.sun_color.rgb * sun_visibility(v_world, off, view_depth),
+                    diffuse_color, f0, roughness);
+    }
   }
+  Surface surface = Surface(n, off, v, diffuse_color, f0, roughness);
   int count = int(lights.count.x);
   for (int i = 0; i < MAX_LIGHTS; i++) {
     if (i >= count) break;
-    vec3 to_light = lights.position_range[i].xyz - v_world;
-    float distance_sq = max(dot(to_light, to_light), 1e-4);
-    vec3 l = to_light * inversesqrt(distance_sq);
-    float attenuation = 1.0 / distance_sq;
-    float range = lights.position_range[i].w;
-    if (range > 0.0) {
-      float r = distance_sq / (range * range);
-      float window = clamp(1.0 - r * r, 0.0, 1.0);
-      attenuation *= window * window;
+    color += punctual(lights.position_range[i], lights.color[i], lights.direction[i],
+                      lights.cone[i], surface);
+  }
+  if (lights.count.y > 0.5) {
+    int cell = light_cell(v_world, view_depth);
+    float packed = light_texel(int(lights.count.z) + (cell >> 2))[cell & 3];
+    float first = floor(packed / 64.0);
+    int here = int(packed - first * 64.0);
+    int at = int(first);
+    for (int i = 0; i < MAX_CELL_LIGHTS; i++) {
+      if (i >= here) break;
+      int k = at + i;
+      int light = int(light_texel(int(lights.count.w) + (k >> 2))[k & 3]) * 4;
+      color += punctual(light_texel(light), light_texel(light + 1), light_texel(light + 2),
+                        light_texel(light + 3), surface);
     }
-    if (lights.direction[i].w > 0.5) {
-      float cd = dot(normalize(lights.direction[i].xyz), -l);
-      float t = clamp((cd - lights.cone[i].x) * lights.cone[i].y, 0.0, 1.0);
-      attenuation *= t * t;
-    }
-    color += brdf(n, v, l, lights.color[i].rgb * attenuation, diffuse_color, f0, roughness);
   }
 
   float n_dot_v = clamp(dot(n, v), 0.0, 1.0);

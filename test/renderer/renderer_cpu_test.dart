@@ -155,6 +155,9 @@ final class _FailingPass implements GpuPass {
     vertexStage: vertexStage,
   );
   @override
+  void setRegion(int x, int y, int width, int height) =>
+      inner.setRegion(x, y, width, height);
+  @override
   void setTopology(GpuTopology topology) => inner.setTopology(topology);
   @override
   void setUniforms(String typeName, GpuBufferView view) =>

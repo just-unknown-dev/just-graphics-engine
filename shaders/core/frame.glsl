@@ -1,0 +1,38 @@
+// What a frame draws with: the view, the sun and its shadow cascades, the
+// ambient light and the fog. One block for every shader that reads any of
+// it, vertex and fragment stages alike.
+//
+// World axes are the engine's: +Y is down, so "up" is -Y.
+
+#ifndef FRAME_GLSL_
+#define FRAME_GLSL_
+
+uniform Frame {
+  mat4 view_projection;        // already flipped for the GPU's clip space
+  vec4 camera_position;        // xyz
+  vec4 sun_direction;          // xyz: the way the light travels; w: 1 when on
+  vec4 sun_color;              // rgb * intensity
+  vec4 ambient_sky;            // rgb
+  vec4 ambient_ground;         // rgb
+  vec4 options;                // x: exposure, y: 1 = tonemapped sRGB, z: 1 = unlit view
+  // The sun's shadow cascades, nearest first: a component (or matrix) each.
+  mat4 cascade_projection[4];  // world -> its shadow map (engine clip space)
+  vec4 cascade_split;          // the view depth it ends at
+  vec4 cascade_offset;         // how far a receiver is moved off its surface, metres
+  vec4 cascade_bias;           // depth bias, of its depth range
+  vec4 cascade_width;          // metres across its map
+  vec4 cascade_depth;          // metres of its depth range
+  vec4 cascade_map;            // x: texels across a map, y: cascades
+  vec4 shadow;                 // x: strength (0 = off), y: 0 quick, 1 soft, 2 contact hardening,
+                               // z: the sun's width (metres of blur a metre behind the caster),
+                               // w: the widest blur, metres
+  vec4 shadow_fade;            // x: the view depth shadows start to fade at, y: 1 / metres of fading
+  vec4 fog;                    // rgb: colour (linear); a: density per metre (0 = none)
+  vec4 fog_params;             // x: where fog starts, metres from the camera
+  vec4 camera_forward;         // xyz
+  vec4 ibl;                    // x: reflection strength (0 = the hemisphere), y: blurriest level, z: 1 = SH diffuse
+  vec4 sh[9];                  // diffuse light as spherical harmonics, rgb each
+  vec4 clip_plane;             // a slice: xyz its normal, w how far; nothing beyond it is drawn (xyz 0: none)
+} frame;
+
+#endif

@@ -380,6 +380,7 @@ extension _BatchDraws on Renderer3D {
     ShadowFit fit,
     List<_BatchDraw> casters,
   ) {
+    casters.clear();
     void plain(InstanceBatch batch) {
       if (!batch.visible || !batch.castShadows || batch.count == 0) return;
       if (!_withinReach(batch, view)) return;

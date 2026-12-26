@@ -22,25 +22,7 @@ in vec4 normal_0;
 in vec4 normal_1;
 in vec4 normal_2;
 
-uniform Frame {
-  mat4 view_projection;        // already flipped for the GPU's clip space
-  vec4 camera_position;        // xyz
-  vec4 sun_direction;
-  vec4 sun_color;
-  vec4 ambient_sky;
-  vec4 ambient_ground;
-  vec4 options;
-  mat4 light_view_projection;  // world -> sun's shadow map (engine clip space)
-  vec4 shadow;                 // y: normal offset (m)
-  vec4 fog;
-  vec4 fog_params;
-  mat4 light_view_projection_2;
-  vec4 cascade;                // z: the second cascade's normal offset
-  vec4 camera_forward;
-  vec4 ibl;
-  vec4 sh[9];
-  vec4 clip_plane;
-} frame;
+#include "shaders/core/frame.glsl"
 
 uniform Impostor {
   vec4 params;   // x: pictures a side, y: the model's radius, z: half a texel (picture units)
@@ -49,8 +31,6 @@ uniform Impostor {
 } impostor;
 
 out vec3 v_world;
-out vec4 v_shadow;
-out vec4 v_shadow2;
 // Where the fragment is in each of the three pictures (0..1 across it).
 out vec4 v_local_ab;
 out vec2 v_local_c;
@@ -113,9 +93,6 @@ void main() {
   vec3 world = centre + (right * position.x + up * position.y) * radius * scale;
   gl_Position = frame.view_projection * vec4(world, 1.0);
   v_world = world;
-  // Shadows looked up a little toward the camera, off the card.
-  v_shadow = frame.light_view_projection * vec4(world + to_camera * frame.shadow.y, 1.0);
-  v_shadow2 = frame.light_view_projection_2 * vec4(world + to_camera * frame.cascade.z, 1.0);
 
   // Its own space: the normal matrix is the turn over the scale, so its
   // transpose turns the world back (up to that scale).

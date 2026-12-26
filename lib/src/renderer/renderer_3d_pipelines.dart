@@ -350,6 +350,14 @@ abstract final class Renderer3DPipelines {
     layout: _shadowSkinnedUniformMaskedLayout,
   );
 
+  /// As far as can be, over a square of a shadow atlas about to be drawn
+  /// again.
+  static const far = PipelineSpec(
+    'FullscreenVertex',
+    'FarFragment',
+    layout: _fullscreenLayout,
+  );
+
   /// The gradient sky.
   static const sky = PipelineSpec(
     'FullscreenVertex',
@@ -455,6 +463,7 @@ abstract final class Renderer3DPipelines {
     shadowMasked,
     shadowSkinnedMasked,
     shadowSkinnedUniformMasked,
+    far,
     sky,
     tonemap,
     bloomDown,

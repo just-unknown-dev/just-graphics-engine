@@ -1,26 +1,62 @@
 import 'dart:math' as math;
 
 import 'package:just_dart/just_dart.dart';
+import 'package:meta/meta.dart' show internal;
 
 import 'render_3d_view.dart';
+
+/// How shadow edges are smoothed.
+enum ShadowFilter {
+  /// Nine texels, each lit or not: the cheapest, its steps seen close by.
+  quick,
+
+  /// Sixteen texels weighed by where the point is between them: an even
+  /// edge three texels wide.
+  soft,
+
+  /// Sharp where a thing touches what it shadows, wider the further it is
+  /// from it ([ShadowSettings.softness]), as real sunlight. Up to 32 texels
+  /// a pixel: for desktops. Point and spot lights' shadows are [soft].
+  contact,
+}
 
 /// How the sun's shadows are drawn.
 final class ShadowSettings {
   /// Whether the sun casts shadows.
   bool enabled = true;
 
-  /// Texels along each side of the shadow map.
+  /// Texels along each side of a cascade's shadow map.
   int mapSize = 2048;
 
-  /// How far from the camera shadows reach, in metres.
+  /// How far from the camera shadows reach, in metres; over the last tenth
+  /// of it they fade out.
   double distance = 40;
 
-  /// Shadow maps over that distance: 1, or 2 (a sharp one near the camera
-  /// and a wider one beyond [cascadeSplit]). Each costs a shadow pass.
+  /// Shadow maps over that distance, 1 to 4: a sharp one near the camera
+  /// and each further one wider ([cascadeSplit]). Two do for 40 m, four
+  /// for 200 m and more. Each costs a shadow pass.
   int cascades = 2;
 
-  /// Where the second cascade takes over, as a share of [distance].
+  /// Where a cascade ends as a share of where the next one does; the last
+  /// ends at [distance]. Four over 240 m at 0.25 end at 3.75, 15, 60 and
+  /// 240 m.
   double cascadeSplit = 0.25;
+
+  /// The third and fourth cascades are drawn again every so many frames, in
+  /// turns: 2 draws one of them each frame. What moves out there has a
+  /// shadow a frame old; the camera moving past what a map holds has it
+  /// drawn at once. 1: every frame.
+  int farFrames = 2;
+
+  /// How edges are smoothed, the point and spot lights' too.
+  ShadowFilter filter = ShadowFilter.quick;
+
+  /// With [ShadowFilter.contact], how fast a shadow blurs: metres of blur
+  /// for each metre behind the caster. The real sun's is about 0.01.
+  double softness = 0.02;
+
+  /// With [ShadowFilter.contact], the widest blur, metres.
+  double maxBlur = 0.6;
 
   /// How dark shadows are: 0 none, 1 full.
   double strength = 1;
@@ -60,6 +96,34 @@ final class ShadowFit {
 
   /// What the box holds, for culling casters.
   final Frustum frustum = Frustum();
+
+  // The middle of what it was placed round and how far that reaches, on
+  // the sun's plane.
+  double _centreX = 0, _centreY = 0, _reach = 0;
+
+  /// Whether this map, drawn some frames ago, still holds what [now] (the
+  /// same cascade placed for this frame) is for.
+  bool covers(ShadowFit now) {
+    final a = view.storage, b = now.view.storage;
+    // The sun's direction, to about half a degree.
+    if (a[2] * b[2] + a[6] * b[6] + a[10] * b[10] < 0.99996) return false;
+    final x = now._centreX - _centreX, y = now._centreY - _centreY;
+    return math.sqrt(x * x + y * y) + now._reach <= radius;
+  }
+
+  /// Takes what [other] holds.
+  void setFrom(ShadowFit other) {
+    view.setFrom(other.view);
+    projection.setFrom(other.projection);
+    viewProjection.setFrom(other.viewProjection);
+    frustum.setFromViewProjection(viewProjection);
+    radius = other.radius;
+    texelSize = other.texelSize;
+    depthRange = other.depthRange;
+    _centreX = other._centreX;
+    _centreY = other._centreY;
+    _reach = other._reach;
+  }
 }
 
 /// Places sun shadow maps ([fit]); its scratch is its own, so fitting
@@ -80,7 +144,9 @@ final class ShadowFitter {
   /// [settings]' distance by default), into [out]. The box is the bounding
   /// sphere of that slice of the view (so it keeps its size as the camera
   /// turns) and moves in whole texels (so shadow edges don't crawl as the
-  /// camera moves). False when there is nothing to fit.
+  /// camera moves). With [spare], it is that share wider than it has to be,
+  /// for a map kept while the camera moves on. False when there is nothing
+  /// to fit.
   bool fit(
     Render3DView view,
     Vector3 direction,
@@ -88,6 +154,7 @@ final class ShadowFitter {
     ShadowFit out, {
     double from = 0,
     double? to,
+    double spare = 0,
   }) {
     if (direction.lengthSquared < 1e-12) return false;
     _viewProjection.setProduct(view.projection, view.view);
@@ -139,10 +206,12 @@ final class ShadowFitter {
     for (final p in _corners) {
       radius = math.max(radius, p.distanceTo(_centre));
     }
+    out._reach = radius;
+    radius *= 1 + spare;
     // A size that only changes in sixteenths of a metre.
     radius = math.max(1 / 16, (radius * 16).ceilToDouble() / 16);
 
-    _lightView(direction, out.view);
+    lookAlong(direction, out.view);
     out.view.transformPointInto(_centre, _point);
     final texel = 2 * radius / settings.mapSize;
     final cx = (_point.x / texel).floorToDouble() * texel;
@@ -160,6 +229,8 @@ final class ShadowFitter {
     out.viewProjection.setProduct(out.projection, out.view);
     out.frustum.setFromViewProjection(out.viewProjection);
     out
+      .._centreX = _point.x
+      .._centreY = _point.y
       ..radius = radius
       ..texelSize = texel
       ..depthRange = far - near;
@@ -168,7 +239,8 @@ final class ShadowFitter {
 
   /// A view matrix (rotation only) looking along [direction], in the
   /// engine's camera convention (+X right, +Y down, +Z ahead).
-  static void _lightView(Vector3 direction, Matrix4 out) {
+  @internal
+  static void lookAlong(Vector3 direction, Matrix4 out) {
     final length = direction.length;
     final fx = direction.x / length,
         fy = direction.y / length,

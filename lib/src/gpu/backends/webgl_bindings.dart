@@ -180,6 +180,7 @@ extension type Gl._(JSObject _) implements JSObject {
   external void enable(int capability);
   external void disable(int capability);
   external void viewport(int x, int y, int width, int height);
+  external void scissor(int x, int y, int width, int height);
   external void depthMask(bool write);
   external void depthFunc(int function);
   external void cullFace(int face);
@@ -283,6 +284,7 @@ abstract final class GlConst {
   static const linkStatus = 0x8B82;
   static const invalidIndex = 0xFFFFFFFF;
 
+  static const scissorTest = 0x0C11;
   static const depthTest = 0x0B71;
   static const cullFace = 0x0B44;
   static const blend = 0x0BE2;

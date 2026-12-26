@@ -1,62 +1,127 @@
 part of 'renderer_3d.dart';
 
+/// The sun's shadow maps for one view: a square each of one atlas.
+final class _SunMaps {
+  /// How each square was looked through when it was last drawn.
+  final List<ShadowFit> fits = [for (var i = 0; i < 4; i++) ShadowFit()];
+
+  /// The view depth each cascade ends at.
+  final Float64List ends = Float64List(4);
+
+  /// Which are drawn this frame, by their bits.
+  int fresh = 0;
+
+  /// The atlas, where some squares are kept from frame to frame; else each
+  /// frame has one from the pool.
+  GpuTexture? kept;
+
+  /// Which squares of [kept] hold a map, by their bits.
+  int held = 0;
+
+  /// Frames drawn, to take turns by.
+  int turn = 0;
+}
+
 /// The sun's shadow maps: placing the cascades, gathering what casts into
 /// each, and drawing it — alpha-masked casters cut out as they are drawn.
 extension _ShadowPass on Renderer3D {
-  /// Places this frame's cascades ([_cascades] of [_shadowFits]) and
-  /// gathers the casters of each.
-  void _fitShadows(Render3DScene scene, Render3DView view) {
+  /// Places this frame's cascades ([_cascades] of [_sun]'s) for [surface]'s
+  /// view and gathers the casters of those to draw.
+  void _fitShadows(Render3DScene scene, Render3DView view, GpuSurface surface) {
     final sun = scene.sun;
     _cascades = 0;
-    if (_depthMaps && shadows.enabled && shadows.strength > 0 && sun.enabled) {
-      final count = shadows.cascades.clamp(1, 2);
-      _cascadeSplit = shadows.distance * shadows.cascadeSplit.clamp(0.05, 0.95);
-      if (_fitter.fit(
-        view,
-        sun.direction,
-        shadows,
-        _shadowFits[0],
-        to: count == 2 ? _cascadeSplit : null,
-      )) {
-        _cascades = 1;
-        if (count == 2 &&
-            _fitter.fit(
-              view,
-              sun.direction,
-              shadows,
-              _shadowFits[1],
-              from: _cascadeSplit,
-            )) {
-          _cascades = 2;
-        }
-      }
-    }
-    // Lines only: nothing to shadow.
-    if (viewMode == Render3DViewMode.wireframe) _cascades = 0;
     for (final list in _casters) {
       list.clear();
     }
     for (final list in _batchCasters) {
       list.clear();
     }
+    if (!_depthMaps ||
+        !shadows.enabled ||
+        shadows.strength <= 0 ||
+        !sun.enabled ||
+        // Lines only: nothing to shadow.
+        viewMode == Render3DViewMode.wireframe) {
+      return;
+    }
+    final count = shadows.cascades.clamp(1, 4);
+    // The far ones are drawn in turns, each view's own: so its atlas is
+    // kept.
+    final turns = count > 2 ? shadows.farFrames.clamp(1, 60) : 1;
+    final maps = _sun = turns > 1
+        ? (_keptSun[surface] ??= _SunMaps())
+        : _sharedSun;
+    if (turns == 1) _keptSun[surface] = null;
+    final (across, down) = _sunSquares(count);
+    final kept = maps.kept;
+    if (kept != null &&
+        (turns == 1 ||
+            kept.desc.width != across * shadows.mapSize ||
+            kept.desc.height != down * shadows.mapSize)) {
+      maps
+        ..kept = null
+        ..held = 0;
+    }
+    maps
+      ..fresh = 0
+      ..turn += 1;
+    final split = shadows.cascadeSplit.clamp(0.05, 0.95);
+    var from = 0.0;
     final index = _indexOf(scene);
-    for (var c = 0; c < _cascades; c++) {
-      _collectCasters(scene, index, view, _shadowFits[c], _casters[c]);
-      _collectBatchCasters(scene, index, view, _shadowFits[c], _batchCasters[c]);
+    for (var c = 0; c < count; c++) {
+      final to = shadows.distance * math.pow(split, count - 1 - c);
+      final far = turns > 1 && c >= 2;
+      if (!_fitter.fit(
+        view,
+        sun.direction,
+        shadows,
+        _sunFit,
+        from: from,
+        to: to,
+        spare: far ? 0.06 : 0,
+      )) {
+        break;
+      }
+      maps.ends[c] = to;
+      _cascades = c + 1;
+      from = to;
+      if (far &&
+          maps.held & (1 << c) != 0 &&
+          (maps.turn + (c - 2) * (turns ~/ 2)) % turns != 0 &&
+          maps.fits[c].covers(_sunFit)) {
+        continue;
+      }
+      maps
+        ..fits[c].setFrom(_sunFit)
+        ..fresh |= 1 << c;
+      stats.shadowCascades++;
+      // What is smaller than its texels makes no shadow out there.
+      final least = c == 0 ? 0.0 : _sunFit.texelSize * 1.5;
+      _collectCasters(scene, index, view, _sunFit, _casters[c], least: least);
+      _collectBatchCasters(scene, index, view, _sunFit, _batchCasters[c]);
     }
   }
 
+  /// Squares across and down an atlas of [count] cascades.
+  static (int, int) _sunSquares(int count) => switch (count) {
+    1 => (1, 1),
+    2 => (2, 1),
+    _ => (2, 2),
+  };
+
   /// The instances casting into [fit]'s shadow map, into [casters]:
-  /// visible casters inside the sun's box (what the scene's index finds
-  /// there), by pipeline, then (masked casters) material, then mesh, so
-  /// each run is one draw.
+  /// visible casters inside its box (what the scene's index finds there)
+  /// at least [least] metres big, by pipeline, then (masked casters)
+  /// material, then mesh, so each run is one draw.
   void _collectCasters(
     Render3DScene scene,
     _SceneIndex index,
     Render3DView view,
     ShadowFit fit,
-    _DrawQueue casters,
-  ) {
+    _DrawQueue casters, {
+    double least = 0,
+  }) {
+    casters.clear();
     // Hands drawn through their own lens would cast from where the world's
     // lens never puts them: they are not in the index.
     void visit(MeshInstance instance, int _, bool inside) {
@@ -80,6 +145,10 @@ extension _ShadowPass on Renderer3D {
       }
       instance.lodShadow = identical(caster, instance.primitive) ? null : caster;
       if (!inside && !fit.frustum.intersectsAabb(instance.bounds)) return;
+      if (least > 0) {
+        final a = instance.bounds.min, b = instance.bounds.max;
+        if (b.x - a.x < least && b.y - a.y < least && b.z - a.z < least) return;
+      }
       final masked = alpha == AlphaMode.mask;
       casters.add(
         SortKey.opaque(
@@ -112,48 +181,77 @@ extension _ShadowPass on Renderer3D {
     }];
   }
 
-  /// Draws [casters] and [batchCasters] into a fresh shadow map placed by
-  /// [fit] and returns it.
-  GpuTexture _shadowPass(
-    GpuCommands commands,
-    GpuTexture? joints,
-    ShadowFit fit,
-    _DrawQueue casters,
-    List<_BatchDraw> batchCasters,
-  ) {
+  /// A depth buffer for one pass.
+  GpuTexture _transientDepth(int width, int height) => targets.acquire(
+    GpuTextureDesc(
+      width: width,
+      height: height,
+      format: device.caps.depthFormat,
+      storage: GpuStorage.transient,
+      renderTarget: true,
+      shaderRead: false,
+    ),
+  );
+
+  /// Draws the cascades due this frame into the sun's atlas, and returns
+  /// it.
+  GpuTexture _sunShadowPass(GpuCommands commands, GpuTexture? joints) {
+    final maps = _sun;
     final size = shadows.mapSize;
-    final map = targets.acquire(
-      GpuTextureDesc(
-        width: size,
-        height: size,
-        format: GpuFormat.r32f,
-        renderTarget: true,
-      ),
+    final (across, down) = _sunSquares(_cascades);
+    final keep = !identical(maps, _sharedSun);
+    final desc = GpuTextureDesc(
+      width: across * size,
+      height: down * size,
+      format: GpuFormat.r32f,
+      renderTarget: true,
+      kept: keep,
     );
-    final depth = targets.acquire(
-      GpuTextureDesc(
-        width: size,
-        height: size,
-        format: device.caps.depthFormat,
-        storage: GpuStorage.transient,
-        renderTarget: true,
-        shaderRead: false,
-      ),
+    final atlas = keep
+        ? maps.kept ??= device.createTexture(desc)
+        : targets.acquire(desc);
+    if (maps.fresh == 0) return atlas;
+    final pass = commands.beginPass(
+      GpuRenderTargets([
+        GpuColorTarget(
+          atlas,
+          load: keep ? GpuLoad.load : GpuLoad.clear,
+          clear: (1, 1, 1, 1),
+        ),
+      ], depth: GpuDepthTarget(_transientDepth(desc.width, desc.height))),
     );
-    ClipFixup.flipY(fit.projection, _gpuShadowProjection);
-    _gpuShadowViewProjection.setProduct(_gpuShadowProjection, fit.view);
-    _drawDepths(
-      commands,
-      joints,
-      map,
-      depth,
-      _gpuShadowViewProjection,
-      casters,
-      batchCasters,
-      clear: 1,
-      shadow: true,
-    );
-    return map;
+    for (var c = 0; c < _cascades; c++) {
+      if (maps.fresh & (1 << c) == 0) continue;
+      final fit = maps.fits[c];
+      pass.setRegion((c & 1) * size, (c >> 1) * size, size, size);
+      if (keep) _wipeRegion(pass);
+      ClipFixup.flipY(fit.projection, _gpuShadowProjection);
+      _gpuShadowViewProjection.setProduct(_gpuShadowProjection, fit.view);
+      _drawCasters(
+        pass,
+        joints,
+        _gpuShadowViewProjection,
+        _casters[c],
+        _batchCasters[c],
+        shadow: true,
+      );
+    }
+    maps.held |= maps.fresh;
+    return atlas;
+  }
+
+  /// Sets [pass]'s region as far as can be: nothing in it yet.
+  void _wipeRegion(GpuPass pass) {
+    pass
+      ..setPipeline(_pipelines[Renderer3DPipelines.far])
+      ..setVertexBuffer(0, _fullscreen.view())
+      ..setDepth(test: false, write: false)
+      ..setCull(GpuCull.none)
+      ..setBlend(GpuBlend.off)
+      ..draw(3);
+    stats
+      ..drawCalls += 1
+      ..shadowDrawCalls += 1;
   }
 
   /// The scene's depth seen from the camera, for soft particles: what the
@@ -176,16 +274,6 @@ extension _ShadowPass on Renderer3D {
         height: h,
         format: GpuFormat.r32f,
         renderTarget: true,
-      ),
-    );
-    final depth = targets.acquire(
-      GpuTextureDesc(
-        width: w,
-        height: h,
-        format: device.caps.depthFormat,
-        storage: GpuStorage.transient,
-        renderTarget: true,
-        shaderRead: false,
       ),
     );
     // Only what lies behind the soft particles and projected decals: the
@@ -223,34 +311,34 @@ extension _ShadowPass on Renderer3D {
       casters = _softCasters;
       batches = _softBatches;
     }
-    _drawDepths(
-      commands,
+    final pass = commands.beginPass(
+      GpuRenderTargets([
+        GpuColorTarget(map, clear: (Renderer3D._farDepth, 0, 0, 1)),
+      ], depth: GpuDepthTarget(_transientDepth(w, h))),
+    );
+    _drawCasters(
+      pass,
       joints,
-      map,
-      depth,
       _gpuViewProjection,
       casters,
       batches,
-      clear: Renderer3D._farDepth,
       shadow: false,
     );
     return map;
   }
 
-  /// Draws [casters] and [batchCasters] into [map] (cleared to [clear]),
-  /// each fragment's clip z through [viewProjection] in its red channel —
-  /// the sun's shadow map, or the camera's depth ([shadow] false).
-  void _drawDepths(
-    GpuCommands commands,
+  /// Draws [casters] and [batchCasters] into [pass], each fragment's clip z
+  /// through [viewProjection] in its red channel — a shadow map, or the
+  /// camera's depth ([shadow] false).
+  void _drawCasters(
+    GpuPass pass,
     GpuTexture? joints,
-    GpuTexture map,
-    GpuTexture depth,
     Matrix4 viewProjection,
     _DrawQueue casters,
     List<_BatchDraw> batchCasters, {
-    required double clear,
     required bool shadow,
   }) {
+    if (casters.isEmpty && batchCasters.isEmpty) return;
     final block = _pipelines[Renderer3DPipelines.shadow].uniformBlock(
       'Shadow',
     )!;
@@ -258,11 +346,6 @@ extension _ShadowPass on Renderer3D {
       (_writers.of(block)
             ..matrix4(block.offsetOf('light_view_projection')!, viewProjection))
           .bytes,
-    );
-    final pass = commands.beginPass(
-      GpuRenderTargets([
-        GpuColorTarget(map, clear: (clear, clear, clear, 1.0)),
-      ], depth: GpuDepthTarget(depth)),
     );
     void counted() {
       stats.drawCalls += 1;

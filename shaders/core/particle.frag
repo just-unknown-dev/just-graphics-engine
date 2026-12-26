@@ -14,25 +14,7 @@ in vec3 v_world;
 in vec4 v_clip;
 in float v_soft;
 
-uniform Frame {
-  mat4 view_projection;        // already flipped for the GPU's clip space
-  vec4 camera_position;
-  vec4 sun_direction;
-  vec4 sun_color;
-  vec4 ambient_sky;
-  vec4 ambient_ground;
-  vec4 options;                // x: exposure, y: 1 = tonemapped sRGB, z: 1 = unlit view
-  mat4 light_view_projection;
-  vec4 shadow;
-  vec4 fog;                    // rgb: colour (linear); a: density per metre (0 = none)
-  vec4 fog_params;             // x: where fog starts, metres from the camera
-  mat4 light_view_projection_2;
-  vec4 cascade;
-  vec4 camera_forward;
-  vec4 ibl;
-  vec4 sh[9];
-  vec4 clip_plane;             // xyz its normal, w how far (xyz 0: none)
-} frame;
+#include "shaders/core/frame.glsl"
 
 uniform Particles {
   vec4 camera_right;   // xyz: the camera's x axis in the world

@@ -192,6 +192,105 @@ void main() {
     }
   }, skip: skip);
 
+  test('a region is drawn into alone, counted from the top left', () async {
+    final pipeline = wire();
+    final (color, targets) = _targets(device);
+    device.beginFrame();
+    final commands = device.commands();
+    final pass = commands.beginPass(targets)
+      ..setPipeline(pipeline)
+      ..setTopology(GpuTopology.triangles)
+      ..setVertexBuffer(1, identity())
+      ..setDepth(test: false, write: false)
+      ..setCull(GpuCull.none)
+      // The top right quarter, then the bottom left one: each covered by
+      // what reaches far past clip space.
+      ..setRegion(_size ~/ 2, 0, _size ~/ 2, _size ~/ 2)
+      ..setVertexBuffer(0, device.frameData(_floats(quad(-5, -5, 5, 5, 0.5))))
+      ..setUniforms(
+        'Overlay',
+        device.frameData(_overlay(pipeline, _engineClip(), [1, 0, 0, 1])),
+      )
+      ..draw(6)
+      ..setRegion(0, _size ~/ 2, _size ~/ 2, _size ~/ 2);
+    // Clip space covers the region: its top left quarter.
+    pass
+      ..setVertexBuffer(0, device.frameData(_floats(quad(-1, -1, 0, 0, 0.5))))
+      ..setUniforms(
+        'Overlay',
+        device.frameData(_overlay(pipeline, _engineClip(), [0, 0, 1, 1])),
+      )
+      ..draw(6);
+    expect(await commands.submit(), isTrue);
+    final px = await readPixels(color.toImage());
+    for (final (fx, fy, want) in [
+      (0.25, 0.25, [0, 0, 0, 255]),
+      (0.55, 0.05, [255, 0, 0, 255]),
+      (0.95, 0.45, [255, 0, 0, 255]),
+      (0.12, 0.62, [0, 0, 255, 255]),
+      (0.38, 0.62, [0, 0, 0, 255]),
+      (0.12, 0.88, [0, 0, 0, 255]),
+      (0.75, 0.75, [0, 0, 0, 255]),
+    ]) {
+      expect(
+        colorClose(px.atFraction(fx, fy), want),
+        isTrue,
+        reason: '($fx, $fy) is ${px.atFraction(fx, fy)}, not $want',
+      );
+    }
+  }, skip: skip);
+
+  test('passes draw over what a kept texture holds', () async {
+    final pipeline = wire();
+    final color = device.createTexture(
+      const GpuTextureDesc(
+        width: _size,
+        height: _size,
+        renderTarget: true,
+        kept: true,
+      ),
+    );
+    void cover(
+      GpuCommands commands,
+      (int, int, int, int) region,
+      List<double> rgba,
+    ) =>
+        commands.beginPass(
+            GpuRenderTargets([GpuColorTarget(color, load: GpuLoad.load)]),
+          )
+          ..setPipeline(pipeline)
+          ..setTopology(GpuTopology.triangles)
+          ..setVertexBuffer(1, identity())
+          ..setDepth(test: false, write: false)
+          ..setCull(GpuCull.none)
+          ..setRegion(region.$1, region.$2, region.$3, region.$4)
+          ..setVertexBuffer(
+            0,
+            device.frameData(_floats(quad(-1, -1, 1, 1, 0.5))),
+          )
+          ..setUniforms(
+            'Overlay',
+            device.frameData(_overlay(pipeline, _engineClip(), rgba)),
+          )
+          ..draw(6);
+    const half = _size ~/ 2;
+    // In one submission, and in the next.
+    device.beginFrame();
+    final first = device.commands();
+    cover(first, (0, 0, _size, _size), [0, 1, 0, 1]);
+    cover(first, (0, 0, half, _size), [1, 0, 0, 1]);
+    expect(await first.submit(), isTrue);
+    device.beginFrame();
+    final second = device.commands();
+    cover(second, (half, half, half, half), [0, 0, 1, 1]);
+    expect(await second.submit(), isTrue);
+    final px = await readPixels(color.toImage());
+    expect(px.atFraction(0.25, 0.25), [255, 0, 0, 255]);
+    expect(px.atFraction(0.25, 0.75), [255, 0, 0, 255]);
+    expect(px.atFraction(0.75, 0.25), [0, 255, 0, 255]);
+    expect(px.atFraction(0.75, 0.75), [0, 0, 255, 255]);
+  }, skip: skip);
+
   test('clip +Y is the top of the image, and texture row 0 is v = 0 '
       'there', () async {
     final pipeline = device.pipeline(

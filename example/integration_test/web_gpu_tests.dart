@@ -11,6 +11,7 @@ import '../../test/renderer/cooked_gpu_test.dart' as cooked;
 import '../../test/renderer/editor_views_gpu_test.dart' as editor_views;
 import '../../test/renderer/ibl_gpu_test.dart' as ibl;
 import '../../test/renderer/impostor_gpu_test.dart' as impostor;
+import '../../test/renderer/lights_gpu_test.dart' as lights;
 import '../../test/renderer/look_gpu_test.dart' as look;
 import '../../test/renderer/particles_gpu_test.dart' as particles;
 import '../../test/renderer/projected_decals_gpu_test.dart' as projected_decals;
@@ -27,6 +28,7 @@ void main() {
   group('editor_views_gpu_test.dart', editor_views.main);
   group('ibl_gpu_test.dart', ibl.main);
   group('impostor_gpu_test.dart', impostor.main);
+  group('lights_gpu_test.dart', lights.main);
   group('look_gpu_test.dart', look.main);
   group('particles_gpu_test.dart', particles.main);
   group('projected_decals_gpu_test.dart', projected_decals.main);

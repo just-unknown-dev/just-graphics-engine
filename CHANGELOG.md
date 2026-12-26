@@ -30,6 +30,7 @@
   * `Material3DData.glowsAtNight` and `Environment.night`: windows and lamps lit by night. A glTF material asks for it with the custom property `glowsAtNight`.
   * `InstanceBatch.thinFrom`: fewer of a batch's copies the further it is.
 * Packed textures: `cookModel(compression:)` and `TextureCompression` (`auto`, `none`, `etc2`, `bc7`) keep a cooked model's textures as the GPU samples them, a quarter to an eighth of the memory. A device that can't sample them unpacks them as they load. `cookTexture` cooks one picture into a KTX 2 file (`Ktx2`), which `ModelUploader.uploadImage` takes as it takes a PNG; `repackModel` packs a model cooked already. The encoders (`BlockCompression`) are plain Dart.
+* `TextureImportSettings`: a picture's largest side and how it is packed when it is cooked, kept beside it as `<picture>.import.json`.
 * `LevelImage`: one level of a texture, `RgbaImage` (pixels) or `PackedImage` (blocks). `unpacked()` gives the pixels of either.
 * `GpuCaps.compression` and `GpuDevice.createTexture` for ETC2, BC and ASTC blocks.
 * `CookedModel.read(toUpload: true)`: a model made ready for the GPU in the isolate that reads it.

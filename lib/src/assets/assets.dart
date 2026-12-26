@@ -32,4 +32,5 @@ export 'skeleton_topology.dart';
 export 'texture_cooker.dart' hide packLevels;
 export 'texture_decode.dart' hide halveImage, smallestPacked;
 export 'texture_image.dart';
+export 'texture_import_settings.dart';
 export 'world_noise.dart';

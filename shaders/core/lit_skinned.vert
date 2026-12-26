@@ -8,13 +8,10 @@
 // and material stay one instanced draw.
 
 in vec3 position;
-in vec3 normal;
-in vec4 tangent;
 in vec2 texcoord;
-in vec4 color;
+in vec3 bits;   // normal, tangent and colour (vertex.glsl)
 
-in vec4 joints;
-in vec4 weights;
+in vec4 joint_bits;   // four joints and their weights (vertex.glsl)
 
 in vec4 model_0;
 in vec4 model_1;
@@ -38,6 +35,8 @@ out vec4 v_color;
 // below 0 fading out, 0 whole.
 flat out float v_fade;
 
+#include "shaders/core/vertex.glsl"
+
 vec4 joint_row(int texel, int width) {
   return texelFetch(joint_texture, ivec2(texel % width, texel / width), 0);
 }
@@ -45,6 +44,13 @@ vec4 joint_row(int texel, int width) {
 #include "shaders/core/instance.glsl"
 
 void main() {
+  uvec4 influences = joint_words(joint_bits);
+  ivec4 joints = vertex_joints(influences);
+  vec4 weights = vertex_weights(influences);
+  uvec3 words = vertex_words(bits);
+  vec3 normal = vertex_normal(words);
+  vec4 tangent = vertex_tangent(words);
+  vec4 color = vertex_color(words);
   int width = textureSize(joint_texture, 0).x;
   int base = int(skin.x + 0.5);
   vec4 r0 = vec4(0.0);
@@ -53,7 +59,7 @@ void main() {
   for (int i = 0; i < 4; i++) {
     float w = weights[i];
     if (w > 0.0) {
-      int t = base + int(joints[i] + 0.5) * 3;
+      int t = base + joints[i] * 3;
       r0 += joint_row(t, width) * w;
       r1 += joint_row(t + 1, width) * w;
       r2 += joint_row(t + 2, width) * w;

@@ -1,6 +1,6 @@
 import 'package:meta/meta.dart';
 
-import '../assets/model_data.dart';
+import '../assets/vertex_packing.dart';
 import '../gpu/gpu_formats.dart';
 import '../gpu/pipeline_set.dart';
 import 'instance_batch.dart';
@@ -11,54 +11,46 @@ import 'projected_decal.dart';
 // plumbing, not exported.
 
 const GpuVertexBufferLayout _vertices = GpuVertexBufferLayout(
-  stride: VertexOffsets.stride,
+  stride: PackedVertexOffsets.stride,
   attributes: [
     GpuVertexAttribute(
       'position',
       GpuVertexFormat.float3,
-      VertexOffsets.position,
+      PackedVertexOffsets.position,
     ),
-    GpuVertexAttribute('normal', GpuVertexFormat.float3, VertexOffsets.normal),
-    GpuVertexAttribute(
-      'tangent',
-      GpuVertexFormat.float4,
-      VertexOffsets.tangent,
-    ),
-    GpuVertexAttribute('texcoord', GpuVertexFormat.float2, VertexOffsets.uv),
-    GpuVertexAttribute('color', GpuVertexFormat.float4, VertexOffsets.color),
+    GpuVertexAttribute('texcoord', GpuVertexFormat.float2, PackedVertexOffsets.uv),
+    // Normal, tangent and colour.
+    GpuVertexAttribute('bits', GpuVertexFormat.float3, PackedVertexOffsets.bits),
   ],
 );
 
 const GpuVertexBufferLayout _positions = GpuVertexBufferLayout(
-  stride: VertexOffsets.stride,
+  stride: PackedVertexOffsets.stride,
   attributes: [
     GpuVertexAttribute(
       'position',
       GpuVertexFormat.float3,
-      VertexOffsets.position,
+      PackedVertexOffsets.position,
     ),
   ],
 );
 
 /// Positions and texture coordinates: what an alpha-masked caster reads.
 const GpuVertexBufferLayout _positionsUv = GpuVertexBufferLayout(
-  stride: VertexOffsets.stride,
+  stride: PackedVertexOffsets.stride,
   attributes: [
     GpuVertexAttribute(
       'position',
       GpuVertexFormat.float3,
-      VertexOffsets.position,
+      PackedVertexOffsets.position,
     ),
-    GpuVertexAttribute('texcoord', GpuVertexFormat.float2, VertexOffsets.uv),
+    GpuVertexAttribute('texcoord', GpuVertexFormat.float2, PackedVertexOffsets.uv),
   ],
 );
 
 const GpuVertexBufferLayout _skin = GpuVertexBufferLayout(
-  stride: kSkinFloats * 4,
-  attributes: [
-    GpuVertexAttribute('joints', GpuVertexFormat.float4, 0),
-    GpuVertexAttribute('weights', GpuVertexFormat.float4, 16),
-  ],
+  stride: kPackedSkinStride,
+  attributes: [GpuVertexAttribute('joint_bits', GpuVertexFormat.float4, 0)],
 );
 
 const List<GpuVertexAttribute> _model = [
@@ -125,7 +117,7 @@ const GpuVertexLayout _velocitySkinnedLayout = GpuVertexLayout([
 ]);
 
 /// The vertex layout of every lit mesh: one vertex buffer
-/// ([VertexOffsets]) and one per-instance buffer of a model matrix and a
+/// ([PackedVertexOffsets]) and one per-instance buffer of a model matrix and a
 /// normal matrix.
 @internal
 const GpuVertexLayout litLayout = GpuVertexLayout([
@@ -311,20 +303,19 @@ const GpuVertexLayout _impostorLayout = GpuVertexLayout([
   ),
 ]);
 
-/// Taking an impostor's pictures: a mesh's vertices but its tangents,
+/// Taking an impostor's pictures: a mesh's vertices,
 /// then a picture's matrix and the part's normal matrix per copy.
 const GpuVertexLayout _impostorBakeLayout = GpuVertexLayout([
   GpuVertexBufferLayout(
-    stride: VertexOffsets.stride,
+    stride: PackedVertexOffsets.stride,
     attributes: [
       GpuVertexAttribute(
         'position',
         GpuVertexFormat.float3,
-        VertexOffsets.position,
+        PackedVertexOffsets.position,
       ),
-      GpuVertexAttribute('normal', GpuVertexFormat.float3, VertexOffsets.normal),
-      GpuVertexAttribute('texcoord', GpuVertexFormat.float2, VertexOffsets.uv),
-      GpuVertexAttribute('color', GpuVertexFormat.float4, VertexOffsets.color),
+      GpuVertexAttribute('texcoord', GpuVertexFormat.float2, PackedVertexOffsets.uv),
+      GpuVertexAttribute('bits', GpuVertexFormat.float3, PackedVertexOffsets.bits),
     ],
   ),
   GpuVertexBufferLayout(

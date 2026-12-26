@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show compute;
 import 'package:meta/meta.dart';
 
-import 'model_data.dart' show RgbaImage;
+import 'texture_image.dart' show RgbaImage;
 
 /// Decodes a PNG or JPEG (anything Flutter decodes) into RGBA8 with
 /// straight (not premultiplied) alpha, as glTF textures are authored and
@@ -38,18 +38,37 @@ Future<RgbaImage> decodeImage(Uint8List encoded) async {
 /// itself, first halved until neither side is over [maxSize] (0: no
 /// limit). [srgb] averages in linear light, so colour textures do not
 /// darken as they shrink.
+///
+/// [toBlocks] first makes its sides multiples of 4, as a texture to be
+/// packed needs them: the 1 to 3 pixels a side lacks are added by drawing
+/// the picture a little larger. One smaller than [smallestPacked] on a side
+/// stays as it is (a palette's few pixels must not run into each other).
 Future<List<RgbaImage>> buildMips(
   RgbaImage image, {
   required bool srgb,
   int? maxLevels,
   int maxSize = 0,
-}) => compute(_mips, (image, srgb, maxLevels ?? 64, maxSize));
+  bool toBlocks = false,
+}) => compute(_mips, (image, srgb, maxLevels ?? 64, maxSize, toBlocks));
 
-List<RgbaImage> _mips((RgbaImage, bool, int, int) job) {
-  final (image, srgb, maxLevels, maxSize) = job;
+/// A picture with a side under this is not drawn larger to be packed: plain,
+/// it takes 16 KB at most a square of it.
+@internal
+const int smallestPacked = 64;
+
+List<RgbaImage> _mips((RgbaImage, bool, int, int, bool) job) {
+  final (image, srgb, maxLevels, maxSize, toBlocks) = job;
   var current = image;
   while (maxSize > 0 && (current.width > maxSize || current.height > maxSize)) {
     current = halveImage(current, srgb: srgb);
+  }
+  if (toBlocks && math.min(current.width, current.height) >= smallestPacked) {
+    current = _resized(
+      current,
+      (current.width + 3) & ~3,
+      (current.height + 3) & ~3,
+      srgb: srgb,
+    );
   }
   final levels = [current];
   while ((current.width > 1 || current.height > 1) &&
@@ -58,6 +77,43 @@ List<RgbaImage> _mips((RgbaImage, bool, int, int) job) {
     levels.add(current);
   }
   return levels;
+}
+
+/// [image] at [w] × [h], a little larger than it is, each pixel mixed from
+/// the four about where it falls.
+RgbaImage _resized(RgbaImage image, int w, int h, {required bool srgb}) {
+  if (w == image.width && h == image.height) return image;
+  final src = image.pixels;
+  final out = Uint8List(w * h * 4);
+  final linear = Float64List(256);
+  for (var i = 0; i < 256; i++) {
+    linear[i] = srgb ? _toLinear[i] : i / 255;
+  }
+  for (var y = 0; y < h; y++) {
+    final v = math.max(0.0, (y + 0.5) * image.height / h - 0.5);
+    final y0 = math.min(v.floor(), image.height - 1);
+    final y1 = math.min(y0 + 1, image.height - 1);
+    final fy = v - y0;
+    for (var x = 0; x < w; x++) {
+      final u = math.max(0.0, (x + 0.5) * image.width / w - 0.5);
+      final x0 = math.min(u.floor(), image.width - 1);
+      final x1 = math.min(x0 + 1, image.width - 1);
+      final fx = u - x0;
+      final a = (y0 * image.width + x0) * 4, b = (y0 * image.width + x1) * 4;
+      final c = (y1 * image.width + x0) * 4, d = (y1 * image.width + x1) * 4;
+      final o = (y * w + x) * 4;
+      for (var ch = 0; ch < 4; ch++) {
+        double at(int i) => ch == 3 ? src[i + 3] / 255 : linear[src[i + ch]];
+        final top = at(a) + (at(b) - at(a)) * fx;
+        final under = at(c) + (at(d) - at(c)) * fx;
+        final mixed = top + (under - top) * fy;
+        out[o + ch] = srgb && ch < 3
+            ? _toSrgb[(mixed * _toSrgbSteps).round()]
+            : (mixed * 255).round();
+      }
+    }
+  }
+  return RgbaImage(w, h, out);
 }
 
 final Float64List _toLinear = Float64List.fromList([

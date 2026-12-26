@@ -3,8 +3,11 @@ import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
 
+import 'block_compression.dart';
 import 'model_data.dart';
 import 'model_lods.dart';
+import 'texture_image.dart';
+import 'vertex_packing.dart';
 
 /// The cooked model format (`.jmodel`): a [ModelData] ready to upload —
 /// vertices and indices as the renderer takes them, textures decoded with
@@ -19,12 +22,15 @@ import 'model_lods.dart';
 /// material's UV mode and layers; format 3 adds morph targets (each
 /// primitive's offsets, each mesh's weights and target names); format 4
 /// adds levels of detail (each primitive's triangles at each level, and
-/// when each is drawn). Only the current format is read: a model
-/// cooked by another version is loaded from its file instead, and cooked
-/// again.
+/// when each is drawn); format 5 adds textures packed in a GPU's blocks.
+/// Formats [oldestRead] to [version] are read: a model cooked in another
+/// is loaded from its file instead, and cooked again.
 abstract final class CookedModel {
-  /// The format version written, and the only one read.
-  static const int version = 4;
+  /// The format version written.
+  static const int version = 5;
+
+  /// The oldest format version read: one that a newer format only adds to.
+  static const int oldestRead = 4;
 
   static const List<int> _magic = [0x4A, 0x4D, 0x44, 0x4C]; // JMDL
 
@@ -43,10 +49,13 @@ abstract final class CookedModel {
       : null;
 
   /// Whether [bytes] are a cooked model this version reads: `JMDL` in
-  /// format [version]. One cooked by an older version (format 1, whose
+  /// formats [oldestRead] to [version]. One cooked by an older version (format 1, whose
   /// textures were stored premultiplied) or a newer one is not: load the
   /// model file itself, and cook it again.
-  static bool isCooked(Uint8List bytes) => versionOf(bytes) == version;
+  static bool isCooked(Uint8List bytes) => switch (versionOf(bytes)) {
+    final int v => v >= oldestRead && v <= version,
+    null => false,
+  };
 
   /// [data] as a cooked file, carrying [stamp] (what it was cooked from;
   /// see [stampOf]). Images with [ImageData.levels] are stored as those
@@ -169,8 +178,9 @@ abstract final class CookedModel {
             'mime': image.mimeType,
             if (image.levels case final levels?) ...{
               'levels': [
-                for (final l in levels) [l.width, l.height, blob(l.pixels)],
+                for (final l in levels) [l.width, l.height, blob(l.data)],
               ],
+              'pack': ?levels.firstOrNull?.packing?.name,
               'srgb': image.levelsSrgb,
             } else
               'bytes': blob(image.bytes),
@@ -280,12 +290,20 @@ abstract final class CookedModel {
   /// `ModelUploader.upload` keeps none) nothing holds the file. Throws a
   /// [FormatException] for a file that is no cooked model, was cooked by
   /// another version, or is cut short.
-  static ModelData read(Uint8List bytes, {String? name}) {
+  ///
+  /// [toUpload] also lays its vertices out as the GPU takes them, so that
+  /// an isolate reading a big model does that work too, not the upload.
+  static ModelData read(Uint8List bytes, {String? name, bool toUpload = false}) {
+    final data = _read(bytes, name: name);
+    return toUpload ? VertexPacking.prepared(data) : data;
+  }
+
+  static ModelData _read(Uint8List bytes, {String? name}) {
     final found = versionOf(bytes);
     if (found == null) {
       throw FormatException('${name ?? 'This file'} is not a cooked model.');
     }
-    if (found != version) {
+    if (found < oldestRead || found > version) {
       throw FormatException(
         '${name ?? 'This model'} was cooked by '
         '${found > version ? 'a newer' : 'an older'} version (format $found; '
@@ -460,22 +478,36 @@ abstract final class CookedModel {
       ],
       images: [
         for (final image in maps(header['images']))
-          image['levels'] is List
-              ? ImageData(
-                  Uint8List(0),
-                  image['mime'] as String?,
-                  image['name'] as String?,
-                  levels: [
-                    for (final l in image['levels'] as List)
-                      RgbaImage(l[0] as int, l[1] as int, blob(l[2] as int)),
-                  ],
-                  levelsSrgb: image['srgb'] as bool? ?? true,
-                )
-              : ImageData(
-                  blob(image['bytes'] as int),
-                  image['mime'] as String?,
-                  image['name'] as String?,
-                ),
+          if (image['levels'] case final List<dynamic> levels)
+            () {
+              final pack = switch (image['pack']) {
+                final String name => BlockFormat.values.byName(name),
+                _ => null,
+              };
+              return ImageData(
+                Uint8List(0),
+                image['mime'] as String?,
+                image['name'] as String?,
+                levels: [
+                  for (final l in levels)
+                    pack == null
+                        ? RgbaImage(l[0] as int, l[1] as int, blob(l[2] as int))
+                        : PackedImage(
+                            l[0] as int,
+                            l[1] as int,
+                            pack,
+                            blob(l[2] as int),
+                          ),
+                ],
+                levelsSrgb: image['srgb'] as bool? ?? true,
+              );
+            }()
+          else
+            ImageData(
+              blob(image['bytes'] as int),
+              image['mime'] as String?,
+              image['name'] as String?,
+            ),
       ],
       nodes: [
         for (final n in maps(header['nodes']))

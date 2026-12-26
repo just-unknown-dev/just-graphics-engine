@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import '../assets/model_data.dart';
+import '../assets/texture_image.dart';
 import '../gpu/gpu_device.dart';
 import '../gpu/gpu_formats.dart';
 import 'gpu_model.dart';
@@ -31,7 +31,7 @@ final class StreamedTexture {
   final int levels;
 
   /// Reads its whole chain again (largest first); null when it cannot.
-  final Future<List<RgbaImage>?> Function() load;
+  final Future<List<LevelImage>?> Function() load;
 
   /// The format it is made in.
   final GpuFormat format;
@@ -63,11 +63,17 @@ final class StreamedTexture {
   bool failed = false;
 
   /// Bytes [big] holds.
-  int get bytes {
-    final b = big;
-    if (b == null) return 0;
-    final pixels = b.desc.width * b.desc.height * 4;
-    return b.desc.mipLevels > 1 ? pixels * 4 ~/ 3 : pixels;
+  int get bytes => big?.desc.bytes ?? 0;
+
+  /// Bytes it takes from a level [size] pixels on its larger side down.
+  int bytesAt(int size) {
+    final s = small.desc;
+    var w = s.width, h = s.height;
+    while (math.max(w, h) < size) {
+      w *= 2;
+      h *= 2;
+    }
+    return format.bytesFor(w, h) * 4 ~/ 3;
   }
 
   /// Its larger side as drawn now.
@@ -151,7 +157,8 @@ final class TextureStreaming {
   /// After frame [frame] was drawn: reads what is seen too small, drops
   /// what has not been needed for a while or is over budget. [make] makes
   /// a texture of levels in [StreamedTexture.format].
-  void update(int frame, GpuTexture Function(StreamedTexture texture, List<RgbaImage> levels) make) {
+  void update(int frame, GpuTexture Function(StreamedTexture texture, List<LevelImage> levels) make) {
+    _frame = frame;
     if (_textures.isEmpty) return;
     var reading = _textures.where((t) => t.loading).length;
     for (final t in _textures) {
@@ -175,10 +182,13 @@ final class TextureStreaming {
               while (first < levels.length - 1 && math.max(levels[first].width, levels[first].height) > want) {
                 first++;
               }
+              while (first > 0 && !levels[first].canBeTop) {
+                first--;
+              }
               final top = math.max(levels[first].width, levels[first].height);
               if (top <= math.max(t.small.desc.width, t.small.desc.height) || top <= t.bigSize) return;
               final budget = budgetBytes;
-              if (budget != null && bigBytes - t.bytes + _bytesOf(top) > budget) return;
+              if (budget != null && bigBytes - t.bytes + t.bytesAt(top) > budget) return;
               final texture = make(t, levels.sublist(first));
               t
                 ..big = texture
@@ -211,8 +221,23 @@ final class TextureStreaming {
     }
   }
 
-  /// Bytes a texture [size] pixels a side holds, with its levels.
-  static int _bytesOf(int size) => size * size * 4 * 4 ~/ 3;
+  /// Drops big levels not needed in the last frames, those needed longest
+  /// ago first, until about [bytes] are free (all of them when null).
+  /// Returns how much went. What is needed now stays: [budgetBytes] is
+  /// what holds that down.
+  int release(int? bytes) {
+    final big = _textures.where((t) => t.big != null).toList()..sort((a, b) => a.neededFrame.compareTo(b.neededFrame));
+    var freed = 0;
+    for (final t in big) {
+      if (t.neededFrame >= _frame - 2 || (bytes != null && freed >= bytes)) break;
+      freed += t.bytes;
+      _drop(t);
+    }
+    return freed;
+  }
+
+  /// The last frame [update] was for.
+  int _frame = 0;
 
   /// Whether [t] can take [size] pixels within [budgetBytes]: room made by
   /// dropping what was needed longest ago (not in [frame]); false when
@@ -220,7 +245,7 @@ final class TextureStreaming {
   bool _roomFor(int size, StreamedTexture t, int frame) {
     final budget = budgetBytes;
     if (budget == null) return true;
-    final need = _bytesOf(size) - t.bytes;
+    final need = t.bytesAt(size) - t.bytes;
     var bytes = bigBytes;
     if (bytes + need <= budget) return true;
     final idle = _textures.where((o) => o != t && o.big != null && o.neededFrame < frame).toList()

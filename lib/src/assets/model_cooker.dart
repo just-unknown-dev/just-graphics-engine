@@ -8,7 +8,9 @@ import 'model_data.dart';
 import 'model_import_settings.dart';
 import 'model_lods.dart';
 import 'model_loader.dart';
+import 'texture_cooker.dart';
 import 'texture_decode.dart';
+import 'texture_image.dart';
 
 /// What [cookModel] made.
 final class CookedResult {
@@ -48,11 +50,15 @@ const int cookerVersion = 4;
 /// tool can tell when it needs cooking again: a texture repainted, a
 /// buffer exported again or the cooker changed, as well as the file or its
 /// settings. The same on every platform, the web included.
+///
+/// [compression] is what the settings' [TextureCompression.auto] means, as
+/// [cookModel] is given it.
 String cookStamp(
   Uint8List source,
   ModelImportSettings settings, {
   Map<String, Uint8List> files = const {},
   ModelLodBuilder? lodBuilder,
+  TextureCompression compression = TextureCompression.none,
 }) {
   // FNV-1a, 32 bits. The multiply by the FNV prime (2^24 + 0x193) is split
   // so no product passes 2^53: exact where integers are doubles (the web).
@@ -70,11 +76,23 @@ String cookStamp(
     eat(const [0]);
     eat(files[path]!);
   }
-  eat(utf8.encode(jsonEncode(settings.toJson())));
+  // Said only when textures are packed: a model cooked before they could be
+  // is as it would be cooked now.
+  final packing = settings.textureCompression.or(compression);
+  final packed = packing != TextureCompression.none;
+  eat(
+    utf8.encode(
+      jsonEncode({
+        ...settings.toJson(),
+        if (!packed) ...{'formatVersion': 2, 'textureCompression': 'none'},
+      }),
+    ),
+  );
   eat(utf8.encode('cooker $cookerVersion'));
   if (lodBuilder != null && settings.lods != null && !settings.lods!.isEmpty) {
     eat(utf8.encode('lods ${lodBuilder.id}'));
   }
+  if (packed) eat(utf8.encode('textures ${packing.name}'));
   return '${source.length.toRadixString(16)}-${h.toRadixString(16).padLeft(8, '0')}';
 }
 
@@ -90,6 +108,12 @@ String cookStamp(
 /// are built too (in another isolate) and kept in the cooked file; without
 /// a builder they are not, and a warning says so.
 ///
+/// Textures are packed as [ModelImportSettings.textureCompression] says,
+/// [compression] being what its `auto` means: plain pixels, unless a
+/// release for a platform is cooked. One whose sides aren't whole blocks (4
+/// pixels) is first drawn 1 to 3 pixels larger, or stays plain when it is
+/// under 64 pixels.
+///
 /// Decodes images with Flutter: run it on the main isolate.
 Future<CookedResult> cookModel(
   Uint8List source, {
@@ -97,6 +121,7 @@ Future<CookedResult> cookModel(
   ModelFetch? fetch,
   ModelImportSettings settings = const ModelImportSettings(),
   ModelLodBuilder? lodBuilder,
+  TextureCompression compression = TextureCompression.none,
 }) async {
   // What the model refers to, as read: the stamp covers it.
   final files = <String, Uint8List>{};
@@ -118,12 +143,7 @@ Future<CookedResult> cookModel(
       data = await compute(_buildLods, (lodBuilder, data, lods));
     }
   }
-  if (settings.textureCompression != TextureCompression.none) {
-    warnings.add(
-      '${settings.textureCompression.name.toUpperCase()} texture compression is not made yet: '
-      'the textures are cooked uncompressed.',
-    );
-  }
+  final packing = settings.textureCompression.or(compression);
 
   // Which images are colour (sRGB) and which hold data.
   final color = <int>{}, plain = <int>{};
@@ -168,21 +188,29 @@ Future<CookedResult> cookModel(
       continue;
     }
     // Shrunk to the limit and mipped in a background isolate.
-    final levels = await buildMips(
-      top,
-      srgb: srgb,
-      maxLevels: settings.mipmaps ? null : 1,
-      maxSize: settings.maxTextureSize,
-    );
+    var levels = <LevelImage>[
+      ...await buildMips(
+        top,
+        srgb: srgb,
+        maxLevels: settings.mipmaps ? null : 1,
+        maxSize: settings.maxTextureSize,
+        toBlocks: packing != TextureCompression.none,
+      ),
+    ];
     final first = levels.first;
-    if (first.width != top.width || first.height != top.height) {
+    if (first.width < top.width || first.height < top.height) {
       warnings.add(
         'Image ${image.name ?? i} shrunk from ${top.width}×${top.height} to '
         '${first.width}×${first.height}.',
       );
     }
+    if (packing != TextureCompression.none) {
+      final packed = await packLevels(levels.cast(), packing, srgb: srgb);
+      // Null for a small one whose sides are not whole blocks: it stays plain.
+      if (packed != null) levels = packed;
+    }
     for (final l in levels) {
-      textureBytes += l.pixels.length;
+      textureBytes += l.data.length;
     }
     images.add(
       ImageData(
@@ -195,7 +223,7 @@ Future<CookedResult> cookModel(
     );
   }
 
-  final stamp = cookStamp(source, settings, files: files, lodBuilder: lodBuilder);
+  final stamp = cookStamp(source, settings, files: files, lodBuilder: lodBuilder, compression: compression);
   final cooked = ModelData(
     name: data.name,
     meshes: data.meshes,
@@ -214,6 +242,66 @@ Future<CookedResult> cookModel(
   return CookedResult(
     CookedModel.write(cooked, stamp: stamp),
     [...data.warnings, ...warnings],
+    textureBytes: textureBytes,
+    stamp: stamp,
+  );
+}
+
+/// The cooked model [cooked], one a tool made with no model file behind it
+/// (an HLOD's proxies), with its textures packed as [compression] and the
+/// rest as it was. Its stamp is [cookStamp] of [cooked] itself.
+///
+/// Throws a [FormatException] for a file [CookedModel.read] refuses.
+Future<CookedResult> repackModel(
+  Uint8List cooked, {
+  required String name,
+  required TextureCompression compression,
+}) async {
+  final data = CookedModel.read(cooked, name: name);
+  final warnings = <String>[];
+  final images = <ImageData>[];
+  var textureBytes = 0;
+  for (final image in data.images) {
+    var levels = image.levels;
+    if (levels != null && levels.every((l) => l is RgbaImage)) {
+      final packed = await packLevels(levels.cast(), compression, srgb: image.levelsSrgb);
+      if (packed != null) {
+        levels = packed;
+      } else if (compression != TextureCompression.none && compression != TextureCompression.auto) {
+        warnings.add(
+          'Image ${image.name ?? images.length} is ${levels.first.width}×${levels.first.height}: not packed, as its '
+          'sides are not multiples of 4 pixels.',
+        );
+      }
+    }
+    for (final l in levels ?? const <LevelImage>[]) {
+      textureBytes += l.data.length;
+    }
+    images.add(
+      ImageData(image.bytes, image.mimeType, image.name, levels: levels, levelsSrgb: image.levelsSrgb),
+    );
+  }
+  final stamp = cookStamp(cooked, const ModelImportSettings(), compression: compression);
+  return CookedResult(
+    CookedModel.write(
+      ModelData(
+        name: data.name,
+        meshes: data.meshes,
+        materials: data.materials,
+        textures: data.textures,
+        images: images,
+        nodes: data.nodes,
+        roots: data.roots,
+        lights: data.lights,
+        bounds: data.bounds,
+        skins: data.skins,
+        animations: data.animations,
+        warnings: data.warnings,
+        lods: data.lods,
+      ),
+      stamp: stamp,
+    ),
+    warnings,
     textureBytes: textureBytes,
     stamp: stamp,
   );

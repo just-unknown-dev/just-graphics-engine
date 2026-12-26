@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
+import 'package:meta/meta.dart';
 
 import 'model_lods.dart';
+import 'texture_image.dart';
 
 /// Floats per vertex in [PrimitiveData.vertices]: position (3), normal (3),
 /// tangent (4, w = handedness; all zero when the file had none), uv (2),
@@ -288,6 +290,12 @@ final class PrimitiveData {
 
   /// How many vertices there are.
   int get vertexCount => vertices.length ~/ kVertexFloats;
+
+  /// [vertices] and [skin] as the GPU holds them (`VertexPacking`), when
+  /// whatever read the model made them ready: the upload takes them, and
+  /// lets go of them.
+  @internal
+  ({ByteData vertices, ByteData? skin})? packed;
 }
 
 /// How a material treats alpha.
@@ -532,21 +540,6 @@ final class SamplerData {
   final int wrapT;
 }
 
-/// An image as RGBA8 pixels.
-final class RgbaImage {
-  /// [width] × [height] pixels in [pixels], rows top to bottom.
-  const RgbaImage(this.width, this.height, this.pixels);
-
-  /// Width in pixels.
-  final int width;
-
-  /// Height in pixels.
-  final int height;
-
-  /// Four bytes per pixel.
-  final Uint8List pixels;
-}
-
 /// An image as stored in the file (PNG, JPEG, …).
 final class ImageData {
   /// Encoded [bytes] of [mimeType]; or, from a cooked model, ready
@@ -562,10 +555,11 @@ final class ImageData {
   /// The encoded image.
   final Uint8List bytes;
 
-  /// Decoded RGBA levels, largest first, made when the model was cooked —
+  /// Decoded levels, largest first, made when the model was cooked: plain
+  /// pixels ([RgbaImage]) or packed in the GPU's blocks ([PackedImage]) —
   /// null for an image still to be decoded. The upload uses them as they
   /// are, without decoding or building mips.
-  final List<RgbaImage>? levels;
+  final List<LevelImage>? levels;
 
   /// Whether [levels] were averaged in sRGB (a colour map's) rather than
   /// linearly (a data map's).

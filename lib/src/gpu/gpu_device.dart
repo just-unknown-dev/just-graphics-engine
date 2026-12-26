@@ -123,6 +123,16 @@ final class GpuTextureDesc {
   /// particular, so the first pass covers what is read.
   final bool kept;
 
+  /// Bytes it takes in the GPU's memory: every level, slice and sample.
+  int get bytes {
+    var n = 0;
+    for (var level = 0; level < mipLevels; level++) {
+      final w = width >> level, h = height >> level;
+      n += format.bytesFor(w == 0 ? 1 : w, h == 0 ? 1 : h);
+    }
+    return n * samples * (cube ? 6 : 1);
+  }
+
   /// Mip levels for a full chain of a [width] × [height] texture.
   static int fullMipCount(int width, int height) {
     var size = width > height ? width : height;

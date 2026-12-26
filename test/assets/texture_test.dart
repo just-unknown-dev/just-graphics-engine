@@ -134,6 +134,34 @@ void main() {
     expect(capped.length, 2);
   });
 
+  test('a picture to be packed is drawn up to whole blocks, looking the same', () async {
+    RgbaImage picture(int w, int h) => RgbaImage(
+      w,
+      h,
+      Uint8List.fromList([
+        for (var y = 0; y < h; y++)
+          for (var x = 0; x < w; x++) ...[
+            (x + 0.5) * 255 ~/ w,
+            (y + 0.5) * 255 ~/ h,
+            128,
+            255 - (x + 0.5) * 255 ~/ w,
+          ],
+      ]),
+    );
+    for (final srgb in [false, true]) {
+      final up = (await buildMips(picture(81, 90), srgb: srgb, toBlocks: true)).first;
+      expect((up.width, up.height), (84, 92));
+      final want = picture(84, 92).pixels;
+      for (var i = 0; i < want.length; i++) {
+        expect(up.pixels[i], closeTo(want[i], 4), reason: '$i');
+      }
+    }
+    for (final (w, h) in [(84, 92), (62, 90), (2, 2)]) {
+      final same = (await buildMips(picture(w, h), srgb: true, toBlocks: true)).first;
+      expect((same.width, same.height), (w, h));
+    }
+  });
+
   test('a mip chain first shrinks the image to the size limit', () async {
     final image = _image(32, 8, List<int>.filled(32 * 8 * 4, 128));
     final levels = await buildMips(image, srgb: false, maxSize: 8);

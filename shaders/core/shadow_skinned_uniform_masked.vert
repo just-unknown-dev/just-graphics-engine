@@ -7,8 +7,7 @@
 in vec3 position;
 in vec2 texcoord;
 
-in vec4 joints;
-in vec4 weights;
+in vec4 joint_bits;   // four joints and their weights (vertex.glsl)
 
 in vec4 model_0;
 in vec4 model_1;
@@ -27,14 +26,19 @@ uniform Skin {
 out float v_depth;
 out vec2 v_texcoord;
 
+#include "shaders/core/vertex.glsl"
+
 void main() {
+  uvec4 influences = joint_words(joint_bits);
+  ivec4 joints = vertex_joints(influences);
+  vec4 weights = vertex_weights(influences);
   vec4 r0 = vec4(0.0);
   vec4 r1 = vec4(0.0);
   vec4 r2 = vec4(0.0);
   for (int i = 0; i < 4; i++) {
     float w = weights[i];
     if (w > 0.0) {
-      int t = int(joints[i] + 0.5) * 3;
+      int t = joints[i] * 3;
       r0 += skin_palette.rows[t] * w;
       r1 += skin_palette.rows[t + 1] * w;
       r2 += skin_palette.rows[t + 2] * w;

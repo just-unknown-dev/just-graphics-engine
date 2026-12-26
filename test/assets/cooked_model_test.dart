@@ -92,8 +92,16 @@ String _referenceStamp(
     eat(const [0]);
     eat(files[path]!);
   }
-  eat(utf8.encode(jsonEncode(settings.toJson())));
+  final packed = settings.textureCompression == TextureCompression.etc2 || settings.textureCompression == TextureCompression.bc7;
+  // Plain textures: as settings of format 2 said it.
+  eat(utf8.encode(jsonEncode({
+    ...settings.toJson(),
+    if (!packed) ...{'formatVersion': 2, 'textureCompression': 'none'},
+  })));
   eat(utf8.encode('cooker $cookerVersion'));
+  if (packed) {
+    eat(utf8.encode('textures ${settings.textureCompression.name}'));
+  }
   return '${source.length.toRadixString(16)}-'
       '${h.toRadixString(16).padLeft(8, '0')}';
 }
@@ -241,6 +249,14 @@ void main() {
       );
     });
 
+    test('a file cooked in format 4, before textures were packed, is read', () {
+      final bytes = CookedModel.write(_withMaterials(const []), stamp: 's');
+      ByteData.sublistView(bytes).setUint32(4, 4, Endian.little);
+      expect(CookedModel.isCooked(bytes), isTrue);
+      expect(CookedModel.stampOf(bytes), 's', reason: 'so it is not cooked again');
+      expect(CookedModel.read(bytes).materials, isNotNull);
+    });
+
     test('a material keeps its UV mode, layers and glow at night', () {
       final bytes = CookedModel.write(
         _withMaterials(const [
@@ -355,10 +371,10 @@ void main() {
       expect(back.images.single.bytes, isEmpty);
       expect(
         result.textureBytes,
-        levels.fold<int>(0, (n, l) => n + l.pixels.length),
+        levels.fold<int>(0, (n, l) => n + l.data.length),
       );
       // Blue-ish all the way down.
-      final p = levels.last.pixels;
+      final p = levels.last.data;
       expect(p[2], greaterThan(p[0]));
       expect(back.materials.single.roughness, 0.25);
       expect(result.warnings.join(), contains('both a colour and a data map'));
@@ -371,6 +387,61 @@ void main() {
       expect(CookedModel.read(plain.bytes).images.single.levels, hasLength(1));
     },
   );
+
+  test('textures are packed as a release asks, or as the settings do', () async {
+    final source = _texturedQuad(await _png(64, 32, const ui.Color(0xFF3366CC)));
+    Future<(CookedResult, List<LevelImage>)> cook(
+      TextureCompression settings,
+      TextureCompression release, {
+      Uint8List? from,
+    }) async {
+      final r = await cookModel(
+        from ?? source,
+        name: 'quad.glb',
+        settings: ModelImportSettings(textureCompression: settings),
+        compression: release,
+      );
+      return (r, CookedModel.read(r.bytes).images.single.levels!);
+    }
+
+    const auto = TextureCompression.auto, none = TextureCompression.none;
+    final (plain, plainLevels) = await cook(auto, none);
+    expect(plainLevels.first, isA<RgbaImage>());
+    final (etc2, etc2Levels) = await cook(auto, TextureCompression.etc2);
+    expect([for (final l in etc2Levels) (l.width, l.height)], [for (final l in plainLevels) (l.width, l.height)]);
+    expect({for (final l in etc2Levels) l.packing}, {BlockFormat.etc2Rgb}, reason: 'no alpha in it');
+    expect(etc2.textureBytes, lessThan(plain.textureBytes / 7));
+    final p = etc2Levels.last.unpacked().pixels;
+    for (final (i, want) in [0x33, 0x66, 0xCC, 0xFF].indexed) {
+      expect(p[i], closeTo(want, 6));
+    }
+    final (_, bc7Levels) = await cook(TextureCompression.bc7, TextureCompression.etc2);
+    expect(bc7Levels.first.packing, BlockFormat.bc7, reason: 'the settings win over the release');
+    expect((await cook(none, TextureCompression.etc2)).$2.first, isA<RgbaImage>());
+    // The stamp says which.
+    expect({plain.stamp, etc2.stamp}, hasLength(2));
+    expect(etc2.stamp, cookStamp(source, const ModelImportSettings(), compression: TextureCompression.etc2));
+
+    final odd = _texturedQuad(await _png(30, 32, const ui.Color(0xFF3366CC)));
+    final (small, smallLevels) = await cook(auto, TextureCompression.etc2, from: odd);
+    expect(smallLevels.first, isA<RgbaImage>(), reason: 'too small to be drawn larger');
+    expect(small.warnings.where((w) => w.contains('pack')), isEmpty);
+    final wheel = _texturedQuad(await _png(82, 74, const ui.Color(0xFF3366CC)));
+    final (fitted, fittedLevels) = await cook(auto, TextureCompression.etc2, from: wheel);
+    expect((fittedLevels.first.width, fittedLevels.first.height), (84, 76), reason: 'whole blocks');
+    expect(fittedLevels.first.packing, BlockFormat.etc2Rgb);
+    expect(fitted.warnings.where((w) => w.contains('shrunk')), isEmpty);
+    expect((await cook(auto, none, from: wheel)).$2.first.width, 82, reason: 'plain pixels stay as they are');
+  });
+
+  test('settings saved before packing was made leave it open', () {
+    TextureCompression read(Map<String, dynamic> json) => ModelImportSettings.fromJson(json).textureCompression;
+    expect(read({'formatVersion': 2, 'textureCompression': 'none'}), TextureCompression.auto);
+    expect(read({'formatVersion': 3, 'textureCompression': 'none'}), TextureCompression.none);
+    expect(read({'formatVersion': 2, 'textureCompression': 'astc'}), TextureCompression.etc2);
+    expect(read({'formatVersion': 3}), TextureCompression.auto);
+    expect(const ModelImportSettings().isDefault, isTrue);
+  });
 
   group('the cook stamp', () {
     test('covers every file a .gltf refers to, the settings and the '

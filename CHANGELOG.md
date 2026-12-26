@@ -28,6 +28,11 @@
   * `Render3DScene.waters` (`WaterSurface`, `WaterWave`): water with waves, reflections, foam, a view under it, and `heightAt` for what floats.
   * `Material3DData.glowsAtNight` and `Environment.night`: windows and lamps lit by night. A glTF material asks for it with the custom property `glowsAtNight`.
   * `InstanceBatch.thinFrom`: fewer of a batch's copies the further it is.
+* Packed textures: `cookModel(compression:)` and `TextureCompression` (`auto`, `none`, `etc2`, `bc7`) keep a cooked model's textures as the GPU samples them, a quarter to an eighth of the memory. A device that can't sample them unpacks them as they load. `cookTexture` cooks one picture into a KTX 2 file (`Ktx2`), which `ModelUploader.uploadImage` takes as it takes a PNG; `repackModel` packs a model cooked already. The encoders (`BlockCompression`) are plain Dart.
+* `LevelImage`: one level of a texture, `RgbaImage` (pixels) or `PackedImage` (blocks). `unpacked()` gives the pixels of either.
+* `GpuCaps.compression` and `GpuDevice.createTexture` for ETC2, BC and ASTC blocks.
+* `CookedModel.read(toUpload: true)`: a model made ready for the GPU in the isolate that reads it.
+* `TextureStreaming.release` and `GpuModel.memoryBytes`: memory given back when a game is short of it, and how much a model holds.
 * `Renderer3D.hdr`: whether the scene is drawn in high dynamic range, which the three above need. `stats.velocityDrawCalls`.
 * `GpuTextureDesc.kept`: a texture passes draw over, and `GpuPass.setRegion`: the part of the targets a pass draws in.
 * `GpuBufferView.part`: a piece of a view.
@@ -36,6 +41,9 @@
 
 ### Changed
 
+* **Breaking**: `ImageData.levels` and what `buildMips` gives are `LevelImage`s: call `unpacked()` for pixels.
+* Cooked models are written in format 5. Those in format 4 are still read and need no cooking again.
+* A mesh's vertices take half the memory on the GPU: 32 bytes each in place of 64, and 16 for the joints and weights in place of 32. Positions and texture coordinates are exact, normals within a fiftieth of a degree. `ModelData` holds them as before.
 * Far surfaces close to each other no longer flicker: the scene's depth is a reversed 32-bit float where the device has one. A game's own passes over the scene must compare `greater` and clear depth to 0.
 * A blended draw leaves its target's alpha as it was (`GpuBlend`): the HDR picture's alpha now holds the scene's depth.
 * Tested on Flutter 3.50.4 as well as 3.47.9.

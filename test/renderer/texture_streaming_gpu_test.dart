@@ -97,6 +97,8 @@ void main() {
     expect(reads, 1);
     expect(streaming.bigBytes, greaterThan(256 * 256 * 4));
 
+    expect(streaming.release(null), 0, reason: 'needed now: it stays');
+
     // far: a few pixels; after three frames back to the small one
     for (var i = 0; i < 6; i++) {
       await drawFrom(300);

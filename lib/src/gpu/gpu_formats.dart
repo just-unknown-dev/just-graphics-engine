@@ -95,6 +95,19 @@ enum GpuFormat {
     _ => this,
   };
 
+  /// Bytes [width] × [height] pixels of it take.
+  int bytesFor(int width, int height) {
+    int blocks(int size) => ((width + size - 1) ~/ size) * ((height + size - 1) ~/ size);
+    return switch (this) {
+      etc2Rgb8 || etc2Rgb8Srgb => blocks(4) * 8,
+      etc2Rgba8 || etc2Rgba8Srgb || astc4x4 || astc4x4Srgb || bc7 || bc7Srgb => blocks(4) * 16,
+      astc8x8 || astc8x8Srgb => blocks(8) * 16,
+      rgba16f || depth32fStencil8 => width * height * 8,
+      rgba32f => width * height * 16,
+      _ => width * height * 4,
+    };
+  }
+
   /// The compression family, or null for an uncompressed format.
   GpuCompression? get compression => switch (this) {
     etc2Rgb8 ||

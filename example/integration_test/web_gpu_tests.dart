@@ -15,6 +15,7 @@ import '../../test/renderer/ibl_gpu_test.dart' as ibl;
 import '../../test/renderer/impostor_gpu_test.dart' as impostor;
 import '../../test/renderer/lights_gpu_test.dart' as lights;
 import '../../test/renderer/look_gpu_test.dart' as look;
+import '../../test/renderer/packed_textures_gpu_test.dart' as packed_textures;
 import '../../test/renderer/particles_gpu_test.dart' as particles;
 import '../../test/renderer/projected_decals_gpu_test.dart' as projected_decals;
 import '../../test/renderer/renderer_test.dart' as renderer;
@@ -35,6 +36,7 @@ void main() {
   group('impostor_gpu_test.dart', impostor.main);
   group('lights_gpu_test.dart', lights.main);
   group('look_gpu_test.dart', look.main);
+  group('packed_textures_gpu_test.dart', packed_textures.main);
   group('particles_gpu_test.dart', particles.main);
   group('projected_decals_gpu_test.dart', projected_decals.main);
   group('renderer_test.dart', renderer.main);

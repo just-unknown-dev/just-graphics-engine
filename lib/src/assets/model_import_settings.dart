@@ -14,7 +14,7 @@ final class ModelImportSettings {
     this.scale = 1.0,
     this.maxTextureSize = 4096,
     this.mipmaps = true,
-    this.textureCompression = TextureCompression.none,
+    this.textureCompression = TextureCompression.auto,
     this.materials = const {},
     this.lods,
   });
@@ -45,17 +45,24 @@ final class ModelImportSettings {
       scale: _number(json['scale']) ?? 1.0,
       maxTextureSize: (json['maxTextureSize'] as num?)?.toInt() ?? 4096,
       mipmaps: json['mipmaps'] as bool? ?? true,
-      textureCompression: TextureCompression.values.firstWhere(
-        (c) => c.name == compression,
-        orElse: () => TextureCompression.none,
-      ),
+      textureCompression: switch (compression) {
+        // Format 1 and 2 packed nothing yet, and said none unless asked.
+        'none' when version is! int || version < 3 => TextureCompression.auto,
+        // Every device with ASTC samples ETC2 too.
+        'astc' => TextureCompression.etc2,
+        _ => TextureCompression.values.firstWhere(
+          (c) => c.name == compression,
+          orElse: () => TextureCompression.auto,
+        ),
+      },
       materials: materials,
       lods: lods is Map ? ModelLodSettings.fromJson(lods.cast<String, dynamic>()) : null,
     );
   }
 
-  /// The format written; a file of a newer one is refused. 2: [lods].
-  static const int formatVersion = 2;
+  /// The format written; a file of a newer one is refused. 2: [lods]. 3:
+  /// [textureCompression] is made.
+  static const int formatVersion = 3;
 
   /// Where the settings of the model at [modelPath] are kept.
   static String sidecarOf(String modelPath) => '$modelPath.import.json';
@@ -94,7 +101,7 @@ final class ModelImportSettings {
       scale == 1.0 &&
       maxTextureSize == 4096 &&
       mipmaps &&
-      textureCompression == TextureCompression.none &&
+      textureCompression == TextureCompression.auto &&
       materials.isEmpty &&
       (lods == null || lods!.isEmpty);
 
@@ -309,16 +316,31 @@ final class ModelImportSettings {
   static double? _number(Object? v) => v is num ? v.toDouble() : null;
 }
 
-/// How cooked textures are stored.
+/// How cooked textures are packed: in blocks of 4 × 4 pixels a GPU samples
+/// as they are, so they take a quarter ([etc2] with alpha, [bc7]) or an
+/// eighth ([etc2] without) of the memory, on the disk and in the GPU, and
+/// load without being decoded.
+///
+/// A device that can't sample a packed texture unpacks it as it loads: it
+/// draws the same, and saves nothing.
 enum TextureCompression {
-  /// RGBA, 4 bytes a pixel.
+  /// As the platform a release is made for does best (`just game cook`);
+  /// plain pixels while editing.
+  auto,
+
+  /// Plain pixels, 4 bytes each: for a texture whose packing shows.
   none,
 
-  /// ETC2 (Android, desktop OpenGL ES). Not made yet: cooked as [none].
+  /// ETC2: every device with OpenGL ES 3 or Vulkan on Android, iOS, and
+  /// most of the web's phones.
   etc2,
 
-  /// ASTC 4×4 (iOS, newer Android). Not made yet: cooked as [none].
-  astc,
+  /// BC7: desktop GPUs, where Flutter draws with Metal or the browser
+  /// offers it. Looks better than [etc2].
+  bc7;
+
+  /// What this comes to where `auto` means [other].
+  TextureCompression or(TextureCompression other) => this == auto ? other : this;
 }
 
 /// Changes to one material; a null field keeps the file's value.

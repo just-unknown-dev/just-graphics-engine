@@ -3,16 +3,19 @@
 /// clips and poses, environment maps and meshes built in code.
 ///
 /// Internal to the folder: the glTF reader in `gltf/` (only
-/// [supportedGltfExtensions] is public) and `halveImage`.
+/// [supportedGltfExtensions] is public), `vertex_packing.dart`,
+/// `packLevels` and `halveImage`.
 library;
 
 export 'animation_clip.dart';
 export 'atmosphere.dart';
+export 'block_compression.dart';
 export 'cooked_model.dart';
 export 'decal_atlas.dart';
 export 'environment_map_data.dart';
 export 'gltf/gltf_to_model.dart' show supportedGltfExtensions;
 export 'gltf/gltf_writer.dart';
+export 'ktx2.dart';
 export 'mesh_builder.dart';
 export 'model_clip_set.dart';
 export 'model_cooker.dart';
@@ -26,5 +29,7 @@ export 'pose.dart';
 export 'radiance_hdr.dart';
 export 'shape_3d_mesh.dart';
 export 'skeleton_topology.dart';
-export 'texture_decode.dart' hide halveImage;
+export 'texture_cooker.dart' hide packLevels;
+export 'texture_decode.dart' hide halveImage, smallestPacked;
+export 'texture_image.dart';
 export 'world_noise.dart';

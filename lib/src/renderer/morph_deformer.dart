@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:just_dart/just_dart.dart';
 
 import '../assets/model_data.dart';
+import '../assets/vertex_packing.dart';
 import '../gpu/gpu_device.dart';
 import 'gpu_model.dart';
 
@@ -131,7 +132,7 @@ final class MorphedPrimitive {
   final List<GpuPrimitive?> _drawn = List.filled(ring, null);
   int _next = 0;
   GpuPrimitive? _current;
-  Float32List? _vertices;
+  Float32List? _vertices, _packed;
   Float32List? _last;
 
   /// How many times the vertices were worked out and written, for tests.
@@ -153,14 +154,15 @@ final class MorphedPrimitive {
     if (!any) return _current = base;
     if (!changed && _current != null) return _current!;
     final vertices = _vertices ??= Float32List(data.vertices.length);
+    final packed = _packed ??= Float32List(vertices.length ~/ 2);
     final slot = _next;
     _next = (_next + 1) % ring;
     final drawn = _drawn[slot] ??= base.withVertices(
-      device.createHostBuffer(vertices.lengthInBytes),
+      device.createHostBuffer(packed.lengthInBytes),
       Aabb3(),
     );
     morphVertices(data, weights, offset, vertices, drawn.bounds);
-    drawn.vertices.write(vertices.buffer.asByteData());
+    drawn.vertices.write(VertexPacking.vertices(vertices, into: packed));
     writes++;
     return _current = drawn;
   }

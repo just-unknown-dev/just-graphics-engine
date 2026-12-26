@@ -1,12 +1,17 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:just_dart/just_dart.dart';
 import 'package:meta/meta.dart' show internal;
 
+import '../assets/block_compression.dart';
+import '../assets/ktx2.dart';
 import '../assets/model_clip_set.dart';
 import '../assets/model_data.dart';
 import '../assets/texture_decode.dart';
+import '../assets/texture_image.dart';
+import '../assets/vertex_packing.dart';
 import '../gpu/gpu_device.dart';
 import '../gpu/gpu_formats.dart';
 import 'skinning.dart';
@@ -48,17 +53,20 @@ final class GpuModel {
 
   /// About how much memory it holds, in bytes: its geometry twice (the
   /// GPU's buffers and the CPU copy [data] keeps), its levels' indices,
-  /// and its textures (4 bytes a pixel, a third more with mips) — what a
+  /// and its textures as they are packed, with their mips — what a
   /// memory budget counts.
   late final int memoryBytes = () {
     var bytes = 0;
     for (final mesh in data.meshes) {
       for (final p in mesh.primitives) {
-        var geometry = p.vertices.lengthInBytes + p.indices.lengthInBytes + (p.skin?.lengthInBytes ?? 0);
+        // On the CPU as the model holds it; on the GPU packed, with 16-bit
+        // indices where they fit.
+        final vertices = p.vertices.lengthInBytes + (p.skin?.lengthInBytes ?? 0);
+        var indices = p.indices.lengthInBytes;
         for (final l in p.lods) {
-          geometry += l.indices.lengthInBytes;
+          indices += l.indices.lengthInBytes;
         }
-        bytes += geometry * 2;
+        bytes += vertices + vertices ~/ 2 + indices + (p.vertexCount <= 65535 ? indices ~/ 2 : indices);
       }
     }
     final textures = <GpuTexture>{};
@@ -68,8 +76,7 @@ final class GpuModel {
       }
     }
     for (final t in textures) {
-      final pixels = t.desc.width * t.desc.height * 4;
-      bytes += t.desc.mipLevels > 1 ? pixels * 4 ~/ 3 : pixels;
+      bytes += t.desc.bytes;
     }
     return bytes;
   }();
@@ -133,7 +140,7 @@ final class GpuPrimitive {
   @internal
   int sortFrame = -1;
 
-  /// [kVertexFloats] floats per vertex.
+  /// Its vertices as the GPU reads them, 32 bytes each (`VertexPacking`).
   final GpuBuffer vertices;
 
   /// Indices of [indexType].
@@ -151,8 +158,8 @@ final class GpuPrimitive {
   /// Local bounds.
   final Aabb3 bounds;
 
-  /// Joints and weights ([kSkinFloats] floats per vertex) of a skinned
-  /// primitive, else null.
+  /// Joints and weights of a skinned primitive, 16 bytes a vertex, else
+  /// null.
   final GpuBuffer? skin;
 
   /// Its levels of detail after its own (level 1 on), each drawing these

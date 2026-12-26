@@ -131,12 +131,15 @@ final class ModelUploader {
         while (first < levels.length - 1 && math.max(levels[first].width, levels[first].height) > stream.startSize) {
           first++;
         }
+        while (first > 0 && !levels[first].canBeTop) {
+          first--;
+        }
         final small = textureOf(levels.sublist(first), srgb: srgb);
         final streamed = StreamedTexture(
           small: small,
           fullSize: top,
           levels: levels.length,
-          format: srgb ? GpuFormat.rgba8Srgb : GpuFormat.rgba8,
+          format: small.desc.format,
           load: () async {
             final again = await reload();
             if (again == null || index >= again.textures.length) return null;
@@ -258,10 +261,20 @@ final class ModelUploader {
   }
 
   /// Decodes the encoded image [bytes] (PNG, JPEG, …) and uploads it with
-  /// a full chain of mips, as a colour ([srgb]) or a data map; null when
-  /// it cannot be decoded, or [decodeTextures] is off.
-  Future<GpuTexture?> uploadImage(Uint8List bytes, {bool srgb = true}) =>
-      _texture(
+  /// a full chain of mips, as a colour ([srgb]) or a data map — or uploads
+  /// a KTX 2 file's levels as they are; null when it cannot be decoded, or
+  /// [decodeTextures] is off.
+  Future<GpuTexture?> uploadImage(Uint8List bytes, {bool srgb = true}) async {
+    if (!decodeTextures) return null;
+    if (Ktx2.isKtx2(bytes)) {
+      try {
+        final levels = await _sampled(Ktx2.read(bytes).levels);
+        return textureOf(levels, srgb: srgb);
+      } on FormatException {
+        return null;
+      }
+    }
+    return _texture(
         ModelData(
           name: 'image',
           meshes: const [],
@@ -276,6 +289,7 @@ final class ModelUploader {
         const TextureData(0, SamplerData()),
         srgb,
       );
+  }
 
   GpuPrimitive _primitive(PrimitiveData p) {
     final small = p.vertexCount <= 65535;
@@ -286,20 +300,10 @@ final class ModelUploader {
       indexBytes = Uint32List.fromList(p.indices).buffer.asByteData();
     }
     final edges = keepEdges ? GpuPrimitive.edgesOf(p.indices) : null;
-    final vertices = device.createBuffer(
-      p.vertices.buffer.asByteData(
-        p.vertices.offsetInBytes,
-        p.vertices.lengthInBytes,
-      ),
-    );
-    final skin = p.skin == null
-        ? null
-        : device.createBuffer(
-            p.skin!.buffer.asByteData(
-              p.skin!.offsetInBytes,
-              p.skin!.lengthInBytes,
-            ),
-          );
+    final packed = p.packed ?? VertexPacking.of(p);
+    p.packed = null;
+    final vertices = device.createBuffer(packed.vertices);
+    final skin = packed.skin == null ? null : device.createBuffer(packed.skin!);
     final type = small ? GpuIndexType.uint16 : GpuIndexType.uint32;
     // Each level of detail: the same vertices (and skin), indices of its own.
     final lods = [
@@ -350,7 +354,7 @@ final class ModelUploader {
   /// [tex]'s levels, largest first: a cooked model's as cooked, else its
   /// image decoded and (when its sampler mipmaps) mipped. Null when there
   /// is none or [decodeTextures] is off.
-  Future<List<RgbaImage>?> _levelsOf(
+  Future<List<LevelImage>?> _levelsOf(
     ModelData data,
     TextureData tex,
     bool srgb,
@@ -364,7 +368,7 @@ final class ModelUploader {
     final cooked = image.levels;
     if (cooked != null && cooked.isNotEmpty) {
       // Cooked: decoded and mipped already.
-      return mipmapped ? cooked.toList() : [cooked.first];
+      return _sampled(mipmapped ? cooked.toList() : [cooked.first]);
     }
     if (image.bytes.isEmpty) return null;
     final RgbaImage decoded;
@@ -382,28 +386,46 @@ final class ModelUploader {
         : [decoded];
   }
 
+  /// [levels] as the device can sample them: unpacked, in another isolate,
+  /// where it can't sample their packing.
+  Future<List<LevelImage>> _sampled(List<LevelImage> levels) async =>
+      _samples(levels.first) ? levels : await compute(_unpack, levels);
+
+  static List<LevelImage> _unpack(List<LevelImage> levels) => [for (final l in levels) l.unpacked()];
+
+  /// Whether the device can make a texture whose largest level is [top].
+  bool _samples(LevelImage top) => switch (top.packing) {
+    null => true,
+    _ when !top.canBeTop => false,
+    BlockFormat.bc7 => device.caps.compression.contains(GpuCompression.bc),
+    BlockFormat.etc2Rgb || BlockFormat.etc2Rgba => device.caps.compression.contains(GpuCompression.etc2),
+  };
+
   /// A texture of [levels] (largest first; as many as the device allows a
-  /// texture that size), sRGB colour or ([srgb] false) data.
-  GpuTexture textureOf(List<RgbaImage> levels, {required bool srgb}) {
+  /// texture that size), sRGB colour or ([srgb] false) data. Packed ones
+  /// ([PackedImage]) stay packed on the GPU where it can sample them; else
+  /// they are unpacked here.
+  GpuTexture textureOf(List<LevelImage> levels, {required bool srgb}) {
+    if (!_samples(levels.first)) levels = _unpack(levels);
     final top = levels.first;
+    final format = switch (top.packing) {
+      null => srgb ? GpuFormat.rgba8Srgb : GpuFormat.rgba8,
+      BlockFormat.etc2Rgb => srgb ? GpuFormat.etc2Rgb8Srgb : GpuFormat.etc2Rgb8,
+      BlockFormat.etc2Rgba => srgb ? GpuFormat.etc2Rgba8Srgb : GpuFormat.etc2Rgba8,
+      BlockFormat.bc7 => srgb ? GpuFormat.bc7Srgb : GpuFormat.bc7,
+    };
     final count = math.min(levels.length, device.maxMipLevels(top.width, top.height));
     final texture = device.createTexture(
       GpuTextureDesc(
         width: top.width,
         height: top.height,
-        format: srgb ? GpuFormat.rgba8Srgb : GpuFormat.rgba8,
+        format: format,
         storage: GpuStorage.host,
         mipLevels: count,
       ),
     );
     for (var level = 0; level < count; level++) {
-      texture.upload(
-        levels[level].pixels.buffer.asByteData(
-          levels[level].pixels.offsetInBytes,
-          levels[level].pixels.lengthInBytes,
-        ),
-        mipLevel: level,
-      );
+      texture.upload(ByteData.sublistView(levels[level].data), mipLevel: level);
     }
     return texture;
   }

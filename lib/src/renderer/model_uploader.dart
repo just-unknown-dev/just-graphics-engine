@@ -191,6 +191,42 @@ final class ModelUploader {
   GpuPrimitive uploadPrimitive(PrimitiveData primitive) =>
       _primitive(primitive);
 
+  /// [primitive] with other [indices] (triangles over the same vertices),
+  /// sharing its vertices on the GPU: parts of a merged mesh taken out of
+  /// it. No levels of detail of its own.
+  GpuPrimitive withIndices(GpuPrimitive primitive, Uint32List indices) {
+    final small = primitive.indexType == GpuIndexType.uint16;
+    final edges = keepEdges ? GpuPrimitive.edgesOf(indices) : null;
+    final data = primitive.data;
+    return GpuPrimitive._(
+      primitive.vertices,
+      device.createBuffer(
+        small
+            ? Uint16List.fromList(indices).buffer.asByteData()
+            : ByteData.sublistView(indices),
+      ),
+      indices.length,
+      primitive.indexType,
+      primitive.material,
+      primitive.bounds,
+      primitive.skin,
+      edges: edges == null || edges.isEmpty
+          ? null
+          : device.createBuffer(edges.buffer.asByteData()),
+      edgeIndexCount: edges?.length ?? 0,
+      data: data == null
+          ? null
+          : PrimitiveData(
+              vertices: data.vertices,
+              indices: indices,
+              material: data.material,
+              bounds: data.bounds,
+              hasTangents: data.hasTangents,
+              skin: data.skin,
+            ),
+    );
+  }
+
   /// A material of [data] drawing [baseColor] (its texture and sampler)
   /// where it has one, and the default maps everywhere else: a material
   /// made in code (a shape's), sharing textures it was given.

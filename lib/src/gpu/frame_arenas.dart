@@ -25,6 +25,7 @@ final class FrameArenas<B extends Object> {
     required this.write,
     this.blockLength = 1024 * 1024,
     this.keepSpare = 8,
+    this.keepLength,
   }) : assert(alignment > 0);
 
   /// Where a write may start: a multiple of this many bytes.
@@ -45,6 +46,10 @@ final class FrameArenas<B extends Object> {
   /// How many arenas the GPU has finished with are kept for reuse; more are
   /// let go.
   final int keepSpare;
+
+  /// An arena holding more bytes than this is let go rather than kept for
+  /// reuse; null: however many it holds.
+  final int? keepLength;
 
   final List<FrameArena<B>> _spare = [];
   FrameArena<B>? _current;
@@ -87,7 +92,10 @@ final class FrameArenas<B extends Object> {
     arena
       .._block = 0
       .._offset = 0;
-    if (_spare.length < keepSpare) _spare.add(arena);
+    final most = keepLength;
+    if (_spare.length < keepSpare && (most == null || arena._length <= most)) {
+      _spare.add(arena);
+    }
   }
 }
 
@@ -101,6 +109,10 @@ final class FrameArena<B extends Object> {
   int _block = 0;
   int _offset = 0;
   int _holds = 0;
+
+  int get _length => [
+    for (final block in _blocks) _owner.sizeOf(block),
+  ].fold(0, (sum, size) => sum + size);
 
   (B, int) _place(ByteData data) {
     final length = data.lengthInBytes;

@@ -50,6 +50,8 @@ out vec4 v_shadow2;
 // below 0 fading out, 0 whole.
 flat out float v_fade;
 
+#include "shaders/core/instance.glsl"
+
 void main() {
   mat4 model = mat4(model_0, model_1, model_2, model_3);
   mat3 normal_matrix = mat3(normal_0.xyz, normal_1.xyz, normal_2.xyz);
@@ -58,8 +60,8 @@ void main() {
   v_world = world.xyz;
   v_normal = normal_matrix * normal;
   v_tangent = vec4(mat3(model) * tangent.xyz, tangent.w);
-  v_texcoord = texcoord;
-  v_color = color;
+  v_texcoord = instance_uv(normal_2.w, texcoord, position, normal, model);
+  v_color = vec4(color.rgb * instance_tint(normal_1.w), color.a);
   // Pushed out along the normal so a surface does not shadow itself.
   vec3 n = normalize(v_normal + vec3(1e-6));
   v_shadow = frame.light_view_projection * vec4(world.xyz + n * frame.shadow.y, 1.0);

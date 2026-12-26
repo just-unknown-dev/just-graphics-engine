@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:just_dart/just_dart.dart';
 import 'package:meta/meta.dart' show internal;
 
@@ -12,6 +14,7 @@ import 'particle_draw.dart';
 import 'posed_model.dart';
 import 'projected_decal.dart';
 import 'skinning.dart';
+import 'still_instances.dart';
 
 /// glTF is +Y up; the engine is +Y down with +Z into the screen. A 180°
 /// turn about X takes one to the other. It is a rotation, not a mirror, so
@@ -56,11 +59,49 @@ final class MeshInstance {
   /// How it looks. A shape whose look changes is given another.
   GpuMaterial material;
 
+  /// An sRGB colour (0xRRGGBB) its material's is multiplied by, or null:
+  /// things that differ only in colour then share one material and are
+  /// drawn in one call. Not for a layered material, whose vertex colours
+  /// weigh its layers; a model's impostor is drawn without it.
+  int? get tint => _tint == 0 ? null : _tint - 1;
+  set tint(int? value) {
+    final code = value == null ? 0 : (value & 0xffffff) + 1;
+    if (code == _tint) return;
+    _tint = code;
+    stillPacked = null;
+  }
+
+  int _tint = 0;
+
+  /// [tint] as the shaders take it: 0 for none, else one more than it.
+  @internal
+  int get tintCode => _tint;
+
+  /// Whether its texture is laid out once per metre of the world, at the
+  /// size it is drawn: only for a mesh whose every face looks along one of
+  /// its axes (a box, a plane), and not for a cut-out material (its shadow
+  /// is cut by the mesh's own coordinates).
+  bool get uvInMetres => _uvInMetres;
+  set uvInMetres(bool value) {
+    if (value == _uvInMetres) return;
+    _uvInMetres = value;
+    stillPacked = null;
+  }
+
+  bool _uvInMetres = false;
+
   /// World from local.
   final Matrix4 world = Matrix4.identity();
 
   /// Drawn at all.
-  bool visible = true;
+  bool get visible => _visible;
+  set visible(bool value) {
+    if (value == _visible) return;
+    _visible = value;
+    if (!_shadowOnly) stillOwner?.countDrawable(value ? 1 : -1);
+  }
+
+  bool _visible = true;
 
   /// Casts shadows.
   bool castShadows = true;
@@ -70,7 +111,14 @@ final class MeshInstance {
 
   /// Drawn into shadow maps alone (when it [castShadows]), never seen
   /// itself: a first-person body known only by its shadow.
-  bool shadowOnly = false;
+  bool get shadowOnly => _shadowOnly;
+  set shadowOnly(bool value) {
+    if (value == _shadowOnly) return;
+    _shadowOnly = value;
+    if (_visible) stillOwner?.countDrawable(value ? -1 : 1);
+  }
+
+  bool _shadowOnly = false;
 
   /// The node of its model that placed it, or -1.
   int node = -1;
@@ -187,6 +235,27 @@ final class MeshInstance {
   @internal
   int indexStamp = -1;
 
+  /// The [Render3DScene.stills] it is in, or null.
+  @internal
+  StillInstances? stillOwner;
+
+  /// Where it is in [stillOwner].
+  @internal
+  int stillSlot = -1;
+
+  /// Its proxy in the stills' index.
+  @internal
+  int stillProxy = -1;
+
+  /// Still: whether its transform turns its triangles' winding round.
+  @internal
+  bool stillMirrored = false;
+
+  /// Still: what the GPU is given of it, worked out once; null until it is
+  /// drawn.
+  @internal
+  Float32List? stillPacked;
+
   void _stale() {
     _boundsStale = true;
     boundsRevision++;
@@ -213,8 +282,12 @@ final class MeshInstance {
 
 /// Everything the renderer draws in one view.
 final class Render3DScene {
-  /// Mesh instances.
+  /// Mesh instances that may move: gone through every frame.
   final List<MeshInstance> instances = [];
+
+  /// Mesh instances that stay where they are: drawn as [instances] are, but
+  /// only those in view cost anything. What a level is built of.
+  final StillInstances stills = StillInstances();
 
   /// Hierarchical levels of detail: groups of [instances] drawn from far
   /// away as one proxy each (also in [instances]), cells before the
@@ -268,13 +341,15 @@ final class Render3DScene {
   /// [PosedModel.place]) and skinned primitives are drawn skinned;
   /// without, the model shows its rest pose and skins their bind pose.
   /// With [lod], its instances are one model for levels of detail: they
-  /// switch level together ([LodGroup]).
+  /// switch level together ([LodGroup]). With [still] they go to [stills],
+  /// and nothing may move them unsaid ([StillInstances.changed]).
   List<MeshInstance> addModel(
     GpuModel model,
     Matrix4 worldFromModel, {
     bool correctAxes = true,
     PosedModel? posed,
     LodGroup? lod,
+    bool still = false,
   }) {
     final added = <MeshInstance>[];
     final root = correctAxes
@@ -306,7 +381,11 @@ final class Render3DScene {
         added.add(instance);
       }
     });
-    instances.addAll(added);
+    if (still) {
+      stills.addAll(added);
+    } else {
+      instances.addAll(added);
+    }
     if (posed != null) {
       posed.instances.addAll(added);
       posed.place(root);

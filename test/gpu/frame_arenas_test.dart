@@ -119,4 +119,28 @@ void main() {
     }
     expect(arenas.spareCount, arenas.keepSpare);
   });
+
+  test('an arena holding more than keepLength is let go', () {
+    final small = FrameArenas<_Block>(
+      alignment: 16,
+      blockLength: 64,
+      keepLength: 128,
+      create: (size) => _Block(size),
+      sizeOf: (block) => block.bytes.length,
+      write: (block, offset, data) {},
+    );
+    void frameOf(int blocks) {
+      final arena = small.hold(small.current);
+      for (var i = 0; i < blocks; i++) {
+        small.place(_bytes(0, 64));
+      }
+      small.beginFrame();
+      small.release(arena);
+    }
+
+    frameOf(3);
+    expect(small.spareCount, 0, reason: '192 bytes');
+    frameOf(2);
+    expect(small.spareCount, 1, reason: '128 bytes');
+  });
 }

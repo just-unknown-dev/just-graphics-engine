@@ -112,6 +112,20 @@ final class AabbTree<T> {
     return true;
   }
 
+  /// Every item moved back by [by]: the boxes kept, moved with them.
+  void shift(Vector3 by) {
+    final b = _box;
+    for (var i = 0; i < _capacity; i++) {
+      final o = i * 6;
+      b[o] -= by.x;
+      b[o + 1] -= by.y;
+      b[o + 2] -= by.z;
+      b[o + 3] -= by.x;
+      b[o + 4] -= by.y;
+      b[o + 5] -= by.z;
+    }
+  }
+
   /// Takes every item out.
   void clear() {
     for (var i = 0; i < _capacity; i++) {

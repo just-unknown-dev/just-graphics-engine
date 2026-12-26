@@ -63,6 +63,8 @@ vec4 joint_row(int texel, int width) {
   return texelFetch(joint_texture, ivec2(texel % width, texel / width), 0);
 }
 
+#include "shaders/core/instance.glsl"
+
 void main() {
   int width = textureSize(joint_texture, 0).x;
   int base = int(skin.x + 0.5);
@@ -91,7 +93,7 @@ void main() {
   v_normal = normal_matrix * (joint3 * normal);
   v_tangent = vec4(mat3(model) * (joint3 * tangent.xyz), tangent.w);
   v_texcoord = texcoord;
-  v_color = color;
+  v_color = vec4(color.rgb * instance_tint(normal_1.w), color.a);
   vec3 n = normalize(v_normal + vec3(1e-6));
   v_shadow = frame.light_view_projection * vec4(world.xyz + n * frame.shadow.y, 1.0);
   v_shadow2 = frame.light_view_projection_2 * vec4(world.xyz + n * frame.cascade.z, 1.0);

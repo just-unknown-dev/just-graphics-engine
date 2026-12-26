@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:just_dart/just_dart.dart';
+import 'package:meta/meta.dart' show internal;
 
 import '../assets/model_clip_set.dart';
 import '../assets/model_data.dart';
@@ -124,6 +125,14 @@ final class GpuPrimitive {
     this.lods = const [],
   });
 
+  /// Its number in the frame [sortFrame], for sorting draws.
+  @internal
+  int sortId = 0;
+
+  /// The frame [sortId] is of.
+  @internal
+  int sortFrame = -1;
+
   /// [kVertexFloats] floats per vertex.
   final GpuBuffer vertices;
 
@@ -218,6 +227,14 @@ final class GpuMaterial {
   /// Base colour, metal-rough, normal, occlusion, emissive — in that order;
   /// a missing one is a 1×1 default.
   final List<(GpuTexture, GpuSampler)> textures;
+
+  /// Its number in the frame [sortFrame], for sorting draws.
+  @internal
+  int sortId = 0;
+
+  /// The frame [sortId] is of.
+  @internal
+  int sortFrame = -1;
 
   /// Its maps whose big levels stream ([TextureStreaming]); null when
   /// none does.

@@ -160,6 +160,12 @@ final class _NullView implements GpuBufferView {
 
   @override
   final int length;
+
+  @override
+  GpuBufferView part(int start, int length) {
+    RangeError.checkValidRange(start, start + length, this.length);
+    return _NullView(offset + start, length);
+  }
 }
 
 final class _NullTexture implements GpuTexture {

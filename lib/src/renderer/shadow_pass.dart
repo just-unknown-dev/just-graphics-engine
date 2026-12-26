@@ -41,7 +41,7 @@ extension _ShadowPass on Renderer3D {
     }
     final index = _indexOf(scene);
     for (var c = 0; c < _cascades; c++) {
-      _collectCasters(index, _shadowFits[c], _casters[c]);
+      _collectCasters(scene, index, view, _shadowFits[c], _casters[c]);
       _collectBatchCasters(scene, index, view, _shadowFits[c], _batchCasters[c]);
     }
   }
@@ -51,13 +51,15 @@ extension _ShadowPass on Renderer3D {
   /// there), by pipeline, then (masked casters) material, then mesh, so
   /// each run is one draw.
   void _collectCasters(
+    Render3DScene scene,
     _SceneIndex index,
+    Render3DView view,
     ShadowFit fit,
-    List<_Draw> casters,
+    _DrawQueue casters,
   ) {
     // Hands drawn through their own lens would cast from where the world's
     // lens never puts them: they are not in the index.
-    index.instances.queryFrustum(fit.frustum, (instance, _, inside) {
+    void visit(MeshInstance instance, int _, bool inside) {
       if (!instance.visible || !instance.castShadows) return;
       // its HLOD cluster's proxy casts for it
       if (instance.hlodFrame == _lodFrame && instance.hlodHidden) return;
@@ -68,6 +70,7 @@ extension _ShadowPass on Renderer3D {
       final group = instance.lod;
       GpuPrimitive? caster = instance.primitive;
       if (group != null) {
+        if (instance.stillOwner != null) _pickStill(group, view);
         final level = group.shadowLevel(lod);
         caster = level < 0 ? null : instance.primitive.atLevel(level);
         if (caster == null) {
@@ -78,7 +81,7 @@ extension _ShadowPass on Renderer3D {
       instance.lodShadow = identical(caster, instance.primitive) ? null : caster;
       if (!inside && !fit.frustum.intersectsAabb(instance.bounds)) return;
       final masked = alpha == AlphaMode.mask;
-      casters.add((
+      casters.add(
         SortKey.opaque(
           phase: 1,
           pipeline: _pipelineBits(instance, masked: masked),
@@ -88,9 +91,12 @@ extension _ShadowPass on Renderer3D {
         ),
         0.0,
         instance,
-      ));
-    });
-    casters.sort((a, b) => a.$1.compareTo(b.$1));
+      );
+    }
+
+    index.instances.queryFrustum(fit.frustum, visit);
+    scene.stills.queryFrustum(fit.frustum, visit);
+    casters.sortByKey();
     stats.shadowCasters += casters.length;
   }
 
@@ -112,7 +118,7 @@ extension _ShadowPass on Renderer3D {
     GpuCommands commands,
     GpuTexture? joints,
     ShadowFit fit,
-    List<_Draw> casters,
+    _DrawQueue casters,
     List<_BatchDraw> batchCasters,
   ) {
     final size = shadows.mapSize;
@@ -204,8 +210,10 @@ extension _ShadowPass on Renderer3D {
       _softFrustum.setFromViewProjection(_softViewProjection);
       _softCasters.clear();
       _softBatches.clear();
-      for (final draw in _opaque) {
-        if (_softFrustum.intersectsAabb(draw.$3.bounds)) _softCasters.add(draw);
+      for (var i = 0; i < _opaque.length; i++) {
+        if (_softFrustum.intersectsAabb(_opaque[i].bounds)) {
+          _softCasters.addFrom(_opaque, i);
+        }
       }
       for (final draw in _batches) {
         if (_softFrustum.intersectsAabb(draw.batch.bounds)) {
@@ -238,7 +246,7 @@ extension _ShadowPass on Renderer3D {
     GpuTexture map,
     GpuTexture depth,
     Matrix4 viewProjection,
-    List<_Draw> casters,
+    _DrawQueue casters,
     List<_BatchDraw> batchCasters, {
     required double clear,
     required bool shadow,
@@ -266,6 +274,12 @@ extension _ShadowPass on Renderer3D {
     }
 
     final uniformSkins = skinning == SkinningMode.uniforms;
+    final instances = _instancesOf(casters);
+
+    // The level of detail a shadow is drawn at; the camera's depth, as what
+    // is seen there is drawn.
+    GpuPrimitive shapeOf(MeshInstance i) =>
+        (shadow ? i.lodShadow : i.lodDrawn) ?? i.primitive;
 
     // Switches to the pipeline of [skinned], [masked] draws when it isn't
     // the one bound.
@@ -300,14 +314,15 @@ extension _ShadowPass on Renderer3D {
 
     var start = 0;
     while (start < casters.length) {
-      final first = casters[start].$3;
+      final first = casters[start];
       final skinned = _skinned(first);
       final masked = first.material.data.alphaMode == AlphaMode.mask;
+      final primitive = shapeOf(first);
       var end = start + 1;
       if (!(skinned && uniformSkins)) {
         while (end < casters.length) {
-          final next = casters[end].$3;
-          if (!identical(next.lodShadow ?? next.primitive, first.lodShadow ?? first.primitive) ||
+          final next = casters[end];
+          if (!identical(shapeOf(next), primitive) ||
               _skinned(next) != skinned ||
               (next.material.data.alphaMode == AlphaMode.mask) != masked ||
               (masked && !identical(next.material, first.material))) {
@@ -318,15 +333,11 @@ extension _ShadowPass on Renderer3D {
       }
       use(skinned: skinned, masked: masked);
       if (masked) mask(first.material);
-      final primitive = first.lodShadow ?? first.primitive;
       pass.setVertexBuffer(0, primitive.vertices.view());
       if (skinned) {
         pass
           ..setVertexBuffer(1, primitive.skin!.view())
-          ..setVertexBuffer(
-            2,
-            device.frameData(_instances(casters, start, end, skinned: true)),
-          );
+          ..setVertexBuffer(2, instances.next(end - start, skinned: true));
         if (uniformSkins) {
           pass.setUniforms(
             'Skin',
@@ -336,7 +347,7 @@ extension _ShadowPass on Renderer3D {
       } else {
         pass.setVertexBuffer(
           1,
-          device.frameData(_instances(casters, start, end, skinned: false)),
+          instances.next(end - start, skinned: false),
         );
       }
       pass

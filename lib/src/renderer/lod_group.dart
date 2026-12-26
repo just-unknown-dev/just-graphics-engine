@@ -4,6 +4,7 @@ import 'package:just_dart/just_dart.dart';
 import 'package:meta/meta.dart' show internal;
 
 import '../assets/model_lods.dart';
+import 'render_3d_scene.dart' show MeshInstance;
 
 /// How a renderer picks levels of detail, for every [LodGroup] it draws:
 /// `Renderer3D.lod`.
@@ -151,6 +152,50 @@ final class LodGroup {
   double _time = 0;
   bool _placed = false;
   final Vector3 _centre = Vector3.zero();
+
+  // Its instances in a scene's stills, and whether their bounds together
+  // are to be worked out again.
+  List<MeshInstance>? _stills;
+  bool _stillsChanged = false;
+
+  /// [instance], of this group, is among a scene's stills now.
+  @internal
+  void addStill(MeshInstance instance) {
+    (_stills ??= []).add(instance);
+    _stillsChanged = true;
+  }
+
+  /// [instance] no longer is.
+  @internal
+  void removeStill(MeshInstance instance) {
+    _stills?.remove(instance);
+    _stillsChanged = true;
+  }
+
+  /// One of its still instances moved.
+  @internal
+  void stillChanged() => _stillsChanged = true;
+
+  /// [pick], for a group of still instances: asked when a frame first comes
+  /// upon one of them, so not in every frame. One come upon again after a
+  /// while is at once as it should be; nobody saw what it was.
+  @internal
+  void pickStill(Object view, int frame, Vector3 eye, Matrix4 projection, double time, LodSettings3D settings) {
+    if (_pickedFrame == frame) return;
+    if (_stillsChanged) {
+      _stillsChanged = false;
+      _bounds.setEmpty();
+      for (final i in _stills ?? const <MeshInstance>[]) {
+        _bounds.addBox(i.bounds);
+      }
+    }
+    if (_placed && time - _time > 0.25) {
+      _placed = false;
+      fromLevel = -1;
+      fade = 1;
+    }
+    pick(view, frame, eye, projection, time, settings);
+  }
 
   /// The union of its instances' bounds this frame: the renderer calls it
   /// for each instance, and the first of a frame starts it afresh.

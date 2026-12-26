@@ -194,6 +194,10 @@ abstract interface class GpuBufferView {
 
   /// Length of the range, in bytes.
   int get length;
+
+  /// The [length] bytes of this range from [start] on: one draw's share of
+  /// data written for many at once.
+  GpuBufferView part(int start, int length);
 }
 
 /// An image on the GPU.

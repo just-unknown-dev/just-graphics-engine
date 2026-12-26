@@ -6,11 +6,10 @@ part of 'renderer_3d.dart';
 extension _EditorLines on Renderer3D {
   /// [Render3DViewMode.wireframe]: every visible thing's edges.
   void _drawWireframe(GpuPass pass, GpuTexture? joints) {
-    for (final (_, _, instance) in _opaque) {
-      _drawInstanceEdges(pass, instance, joints);
-    }
-    for (final (_, _, instance) in _transparent) {
-      _drawInstanceEdges(pass, instance, joints);
+    for (final list in [_opaque, _transparent]) {
+      for (var i = 0; i < list.length; i++) {
+        _drawInstanceEdges(pass, list[i], joints);
+      }
     }
     for (final draw in _batches) {
       _drawEdges(

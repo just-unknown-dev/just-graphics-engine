@@ -7,18 +7,26 @@
 * The web draws 3D, with WebGL 2: `createGpuDevice` gives a WebGL 2 device there, in JavaScript and WebAssembly builds, and everything above it (`Renderer3D`, `Scene3DView`) draws as it does natively, with the same shaders. There is nothing to turn on. Verified in Chrome on Windows; not yet in Firefox, Safari or on a phone. Until now a web build showed a note instead.
 * Android's OpenGL ES 3 draws 3D, with the same shaders and the same picture as Vulkan. Until now `createGpuDevice` refused it, because the first draw could hang the app: the renderer now waits until Flutter's raster thread holds its OpenGL ES context, and draws nothing while the app is in the background. Verified on an emulator, not yet on a phone. Still refused, with the reason: devices with only OpenGL ES 2, and MediaTek MT6762 and MT6765 devices on Android 10 or older.
 * `GpuCaps.api` (`GpuApi`: `vulkan`, `openGles`, `metal`, `webGl2` or `none`): what a device draws with.
+* `Render3DScene.stills` (`StillInstances`): instances that stay as they are, beside `instances`. They are kept in a spatial index that is brought up to date only when one is added, moved (`changed`) or removed, so a frame goes through those in view, not all there are. `addModel(still: true)` puts a model's there.
+* `MeshInstance.tint`: an sRGB colour an instance's material is multiplied by, so things that differ only in colour share a material and are drawn in one call.
+* `MeshInstance.uvInMetres`: a box's or a plane's texture laid out by the metre at the size it is drawn, so boxes of every size share a mesh.
+* `ModelUploader.withIndices`: a mesh with other indices over the same vertices, sharing them on the GPU.
+* `Renderer3D.sees`: whether any of a `LodGroup` was in view in the last frame drawn.
+* `GpuBufferView.part`: a piece of a view.
 * The example takes `-P impellerBackend=opengles`, to try OpenGL ES on a device that has Vulkan.
 * `testing.dart` loads on the web, without `submitAndWait`; the example's `integration_test/web_gpu_tests.dart` runs the package's GPU tests in a browser.
 
 ### Changed
 
 * Tested on Flutter 3.50.4 as well as 3.47.9.
+* A draw costs the CPU less: a list's per-instance data is written once and handed out a draw's share at a time, and the lists are sorted by small numbers.
 * Web builds carry the shader bundle (700 KB before compression).
 * On Android's OpenGL ES, `Renderer3D.create` tries the float formats it draws into. Without `rgba16f` the scene is drawn straight to 8 bits; without `r32f` there are no shadows, soft particles or projected decals.
 * On Android's OpenGL ES, `Renderer3D.isBusy` is also true, and `render` completes with false, while Flutter can't draw.
 
 ### Fixed
 
+* On Vulkan and Metal, texture data is sent to the GPU together, not in a submission for every mip level. A level's models could send hundreds at once, and on a Pixel 8 some of those loads hung the GPU.
 * `readPixels` (`testing.dart`), an impostor's smaller levels and the start-up check of sRGB decoding read a texture back as zeros on Android's OpenGL ES.
 
 ## 0.2.0

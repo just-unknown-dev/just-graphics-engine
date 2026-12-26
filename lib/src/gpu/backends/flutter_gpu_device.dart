@@ -81,9 +81,11 @@ final class FlutterGpuDevice implements GatedGpuDevice {
         block.flush(offsetInBytes: offset, lengthInBytes: data.lengthInBytes);
       },
     );
+    _uploads = _TextureUploads(_context);
   }
 
   final gpu.GpuContext _context;
+  late final _TextureUploads _uploads;
   // Not Flutter GPU's HostBuffer: it reuses a frame's memory four frames
   // later, read by the GPU or not (see FrameArenas).
   late final FrameArenas<gpu.DeviceBuffer> _frames;
@@ -160,7 +162,7 @@ final class FlutterGpuDevice implements GatedGpuDevice {
       enableShaderReadUsage: desc.shaderRead,
       mipLevelCount: desc.mipLevels,
     );
-    return _Texture(texture, desc);
+    return _Texture(texture, desc, _uploads);
   }
 
   @override
@@ -211,7 +213,7 @@ final class FlutterGpuDevice implements GatedGpuDevice {
   }
 
   @override
-  GpuCommands commands() => _Commands(_context, _frames);
+  GpuCommands commands() => _Commands(_context, _frames, _uploads);
 
   @override
   GpuSurface createSurface(int width, int height) =>
@@ -229,14 +231,26 @@ final class _Buffer implements GpuBuffer {
   @override
   int get sizeInBytes => native.sizeInBytes;
 
-  @override
-  GpuBufferView view([int offset = 0, int? length]) => _View(
+  // All of it, what nearly every draw asks for: made once.
+  late final _View _whole = _View(
     gpu.BufferView(
       native,
-      offsetInBytes: offset,
-      lengthInBytes: length ?? native.sizeInBytes - offset,
+      offsetInBytes: 0,
+      lengthInBytes: native.sizeInBytes,
     ),
   );
+
+  @override
+  GpuBufferView view([int offset = 0, int? length]) =>
+      offset == 0 && length == null
+      ? _whole
+      : _View(
+          gpu.BufferView(
+            native,
+            offsetInBytes: offset,
+            lengthInBytes: length ?? native.sizeInBytes - offset,
+          ),
+        );
 
   @override
   void write(ByteData data, {int offset = 0}) {
@@ -258,22 +272,108 @@ final class _View implements GpuBufferView {
 
   @override
   int get length => native.lengthInBytes;
+
+  @override
+  GpuBufferView part(int start, int length) => _View(
+    gpu.BufferView(
+      native.buffer,
+      offsetInBytes: native.offsetInBytes + start,
+      lengthInBytes: length,
+    ),
+  );
+}
+
+/// The texture data on its way to the GPU: every [GpuTexture.upload] since
+/// the last command list, in one submission of its own.
+///
+/// `Texture.overwrite` submits each mip level by itself, with a staging
+/// buffer, a command buffer and a fence of its own. A level's models sent
+/// hundreds that way while the last frames were still drawn, and on a
+/// Pixel 8 (Mali, Vulkan) about one load in three hung the GPU.
+final class _TextureUploads {
+  _TextureUploads(this._context) {
+    _staging = FrameArenas<gpu.DeviceBuffer>(
+      // Any texel or block starts at a multiple of this.
+      alignment: 256,
+      create: (size) =>
+          _context.createDeviceBuffer(gpu.StorageMode.hostVisible, size),
+      sizeOf: (block) => block.sizeInBytes,
+      write: (block, offset, data) {
+        if (!block.overwrite(data, destinationOffsetInBytes: offset)) {
+          throw StateError('Texture data write failed.');
+        }
+        block.flush(offsetInBytes: offset, lengthInBytes: data.lengthInBytes);
+      },
+      keepSpare: 2,
+      keepLength: 4 * 1024 * 1024,
+    );
+  }
+
+  /// Sent once this much waits, so a big level's textures don't all sit in
+  /// memory twice.
+  static const int maxWaiting = 32 * 1024 * 1024;
+
+  final gpu.GpuContext _context;
+  late final FrameArenas<gpu.DeviceBuffer> _staging;
+  gpu.CommandBuffer? _buffer;
+  int _waiting = 0;
+
+  void add(gpu.Texture texture, ByteData data, int mipLevel, int slice) {
+    final (block, offset) = _staging.place(data);
+    final first = _buffer == null;
+    (_buffer ??= _context.createCommandBuffer()).copyBufferToTexture(
+      gpu.BufferView(
+        block,
+        offsetInBytes: offset,
+        lengthInBytes: data.lengthInBytes,
+      ),
+      gpu.TextureRegion(texture, mipLevel: mipLevel, slice: slice),
+    );
+    _waiting += data.lengthInBytes;
+    if (_waiting >= maxWaiting) {
+      flush();
+    } else if (first) {
+      // Sent soon even when nothing is drawn after it.
+      scheduleMicrotask(flush);
+    }
+  }
+
+  /// Sends what waits. Called before anything that may read a texture.
+  void flush() {
+    final buffer = _buffer;
+    if (buffer == null) return;
+    _buffer = null;
+    _waiting = 0;
+    final arena = _staging.hold(_staging.current);
+    _staging.beginFrame();
+    buffer.submit(completionCallback: (_) => _staging.release(arena));
+  }
 }
 
 final class _Texture implements GpuTexture {
-  _Texture(this.native, this.desc);
+  _Texture(this.native, this.desc, [this._uploads]);
 
   final gpu.Texture native;
+  final _TextureUploads? _uploads;
 
   @override
   final GpuTextureDesc desc;
 
   @override
-  void upload(ByteData data, {int mipLevel = 0, int slice = 0}) =>
+  void upload(ByteData data, {int mipLevel = 0, int slice = 0}) {
+    final uploads = _uploads;
+    if (uploads == null) {
       native.overwrite(data, mipLevel: mipLevel, slice: slice);
+    } else {
+      uploads.add(native, data, mipLevel, slice);
+    }
+  }
 
   @override
-  ui.Image toImage() => native.asImage();
+  ui.Image toImage() {
+    _uploads?.flush();
+    return native.asImage();
+  }
 }
 
 final class _Library implements GpuShaderLibrary {
@@ -353,12 +453,13 @@ final class _Pipeline implements GpuPipeline {
 /// It holds the frame data it may read — the frame's when it was made and
 /// when it is submitted — until the GPU has finished it.
 final class _Commands implements GpuCommands {
-  _Commands(this._context, this._frames) {
+  _Commands(this._context, this._frames, this._uploads) {
     _held.add(_frames.hold(_frames.current));
   }
 
   final gpu.GpuContext _context;
   final FrameArenas<gpu.DeviceBuffer> _frames;
+  final _TextureUploads _uploads;
   final List<FrameArena<gpu.DeviceBuffer>> _held = [];
   final List<gpu.CommandBuffer> _buffers = [];
 
@@ -380,6 +481,8 @@ final class _Commands implements GpuCommands {
 
   @override
   Future<bool> submit({GpuSurfaceFrame? present}) {
+    // What these commands sample goes to the GPU before them.
+    _uploads.flush();
     if (_buffers.isEmpty) _buffers.add(_context.createCommandBuffer());
     // The last pass holds the surface's final writes.
     if (present != null) {
@@ -447,6 +550,13 @@ _ViewKey _key(GpuBufferView view) {
   return (v.buffer, v.offsetInBytes, v.lengthInBytes);
 }
 
+bool _sameRange(gpu.BufferView? a, gpu.BufferView b) =>
+    a != null &&
+    (identical(a, b) ||
+        (identical(a.buffer, b.buffer) &&
+            a.offsetInBytes == b.offsetInBytes &&
+            a.lengthInBytes == b.lengthInBytes));
+
 final class _Pass implements GpuPass {
   _Pass(this.native);
 
@@ -457,8 +567,11 @@ final class _Pass implements GpuPass {
   // until changed, and every call costs (some tens of microseconds each on
   // a phone's Vulkan driver), so a call repeating what is already there is
   // skipped.
-  final Map<int, _ViewKey> _vertexBuffers = {};
-  (_ViewKey, GpuIndexType)? _indexBuffer;
+  // The buffers change with nearly every draw: compared field by field,
+  // nothing made to compare them.
+  final List<gpu.BufferView?> _vertexBuffers = List.filled(8, null);
+  gpu.BufferView? _indexBuffer;
+  GpuIndexType? _indexType;
   final Map<gpu.UniformSlot, _ViewKey> _uniforms = Map.identity();
   final Map<gpu.UniformSlot, (gpu.Texture, GpuSampler)> _textures =
       Map.identity();
@@ -468,8 +581,9 @@ final class _Pass implements GpuPass {
   GpuTopology? _topology;
 
   void _forget() {
-    _vertexBuffers.clear();
+    _vertexBuffers.fillRange(0, _vertexBuffers.length, null);
     _indexBuffer = null;
+    _indexType = null;
     _uniforms.clear();
     _textures.clear();
     _depth = null;
@@ -492,19 +606,20 @@ final class _Pass implements GpuPass {
 
   @override
   void setVertexBuffer(int slot, GpuBufferView view) {
-    final key = _key(view);
-    if (_vertexBuffers[slot] == key) return;
-    _vertexBuffers[slot] = key;
-    native.bindVertexBuffer((view as _View).native, slot: slot);
+    final range = (view as _View).native;
+    if (_sameRange(_vertexBuffers[slot], range)) return;
+    _vertexBuffers[slot] = range;
+    native.bindVertexBuffer(range, slot: slot);
   }
 
   @override
   void setIndexBuffer(GpuBufferView view, GpuIndexType type) {
-    final key = (_key(view), type);
-    if (_indexBuffer == key) return;
-    _indexBuffer = key;
+    final range = (view as _View).native;
+    if (_indexType == type && _sameRange(_indexBuffer, range)) return;
+    _indexBuffer = range;
+    _indexType = type;
     native.bindIndexBuffer(
-      (view as _View).native,
+      range,
       type == GpuIndexType.uint16 ? gpu.IndexType.int16 : gpu.IndexType.int32,
     );
   }

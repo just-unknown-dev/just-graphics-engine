@@ -32,6 +32,7 @@ import 'sun_shadows.dart';
 
 part 'batch_draws.dart';
 part 'draw_lists.dart';
+part 'draw_queue.dart';
 part 'editor_lines.dart';
 part 'frame_uniforms.dart';
 part 'impostor_bake.dart';
@@ -191,9 +192,6 @@ final class Render3DStats {
       'occluders $occluders ($occluderTriangles triangles) hid $occluded in $occlusionMicros µs, $occluderMicros drawing)';
 }
 
-/// One draw of a frame's lists: its sort key, its squared distance from
-/// the camera (transparent draws go back to front by it), and the instance.
-typedef _Draw = (int, double, MeshInstance);
 
 /// The uniforms and textures every lit draw of a frame binds.
 final class _LitBindings {
@@ -479,6 +477,9 @@ final class Renderer3D {
   /// Frames [render] submitted that the GPU has not finished.
   int get framesInFlight => _inFlight;
 
+  /// Whether any of [group] was in view in the last frame drawn.
+  bool sees(LodGroup group) => group.seenFrame == _lodFrame;
+
   /// Whether [maxFramesInFlight] frames are on the GPU: draw again once
   /// one finishes (show the last image meanwhile). [render] itself does not
   /// refuse then.
@@ -507,14 +508,17 @@ final class Renderer3D {
   final List<GpuTexture> _bloomLevels = [];
   int _cascades = 0;
   double _cascadeSplit = 0;
-  final List<_Draw> _opaque = [];
-  final List<_Draw> _transparent = [];
-  final List<_Draw> _decals = [];
-  final List<_Draw> _viewmodelOpaque = [];
-  final List<_Draw> _viewmodelTransparent = [];
-  final List<List<_Draw>> _casters = [[], []];
-  final Map<GpuMaterial, int> _materialIds = {};
-  final Map<GpuPrimitive, int> _primitiveIds = {};
+  final _DrawQueue _opaque = _DrawQueue();
+  final _DrawQueue _transparent = _DrawQueue();
+  final _DrawQueue _decals = _DrawQueue();
+  final _DrawQueue _viewmodelOpaque = _DrawQueue();
+  final _DrawQueue _viewmodelTransparent = _DrawQueue();
+  final List<_DrawQueue> _casters = [_DrawQueue(), _DrawQueue()];
+  // Materials and primitives are numbered afresh each frame, the frame
+  // counted over every renderer: two may draw the same ones.
+  static int _sortFrames = 0;
+  int _sortFrame = -1;
+  int _materialsNumbered = 0, _primitivesNumbered = 0;
   final List<_BatchDraw> _batches = [];
   final List<List<_BatchDraw>> _batchCasters = [[], []];
   // Impostors in view this frame, a draw a batch (or a level's share).
@@ -549,7 +553,7 @@ final class Renderer3D {
   final Matrix4 _softCrop = Matrix4.identity();
   final Matrix4 _softViewProjection = Matrix4.identity();
   final Frustum _softFrustum = Frustum();
-  final List<_Draw> _softCasters = [];
+  final _DrawQueue _softCasters = _DrawQueue();
   final List<_BatchDraw> _softBatches = [];
   // Projected decals in view this frame, packed for their pass.
   Float32List _projectedData = Float32List(kProjectedDecalFloats * 16);
@@ -557,7 +561,8 @@ final class Renderer3D {
   final Matrix4 _projectedInverse = Matrix4.identity();
   GpuBuffer? _projectedBox;
   final Float32List _single = Float32List(kSkinnedInstanceFloats);
-  Float32List _instanceData = Float32List(kSkinnedInstanceFloats * 256);
+  Float32List _instanceData = Float32List(kBatchInstanceFloats * 256);
+  Float32List _skinnedData = Float32List(kSkinnedInstanceFloats * 16);
   final _UniformWriters _writers = _UniformWriters();
   final _LightRanking _ranking = _LightRanking();
 
@@ -649,6 +654,7 @@ final class Renderer3D {
 
   // Levels of detail: a count of frames drawn, and the clock fades run by.
   int _lodFrame = 0;
+  double _lodTime = 0;
   final Stopwatch _lodClock = Stopwatch()..start();
 
   /// The clip z a soft particle reads where nothing is drawn: far beyond

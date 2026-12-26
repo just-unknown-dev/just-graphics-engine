@@ -16,6 +16,7 @@ void main(List<String> args) async {
     );
     // Included by the shaders: an edit to one builds them again.
     output.dependencies
+      ..add(input.packageRoot.resolve('shaders/core/instance.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/lighting.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/srgb.glsl'));
   });

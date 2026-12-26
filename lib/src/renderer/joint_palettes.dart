@@ -21,30 +21,24 @@ extension _JointPalettes on Renderer3D {
       _palettes.add(palette);
     }
 
-    for (final (_, _, instance) in _opaque) {
-      take(instance.skin, instance.primitive);
-    }
-    for (final (_, _, instance) in _transparent) {
-      take(instance.skin, instance.primitive);
-    }
-    for (final (_, _, instance) in _viewmodelOpaque) {
-      take(instance.skin, instance.primitive);
-    }
-    for (final (_, _, instance) in _viewmodelTransparent) {
-      take(instance.skin, instance.primitive);
-    }
-    for (final casters in _casters) {
-      for (final (_, _, instance) in casters) {
+    void takeAll(_DrawQueue list) {
+      if (!list.anySkin) return;
+      for (var i = 0; i < list.length; i++) {
+        final instance = list[i];
         take(instance.skin, instance.primitive);
       }
     }
+
+    takeAll(_opaque);
+    takeAll(_transparent);
+    takeAll(_viewmodelOpaque);
+    takeAll(_viewmodelTransparent);
+    _casters.forEach(takeAll);
     for (final overlay in scene.overlays) {
       take(overlay.skin, overlay.primitive);
     }
     // Decals on a skinned body share its palette.
-    for (final (_, _, instance) in _decals) {
-      take(instance.skin, instance.primitive);
-    }
+    takeAll(_decals);
     if (_palettes.isEmpty) return null;
 
     const width = Renderer3D.jointsPerRow * 3;

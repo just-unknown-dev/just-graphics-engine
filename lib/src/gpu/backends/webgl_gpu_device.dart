@@ -583,6 +583,10 @@ final class _View implements GpuBufferView {
   @override
   final int length;
 
+  @override
+  GpuBufferView part(int start, int length) =>
+      _View(buffer, offset + start, length);
+
   bool sameAs(_View? other) =>
       other != null &&
       identical(buffer, other.buffer) &&

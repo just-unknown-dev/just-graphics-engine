@@ -23,18 +23,20 @@ extension _OcclusionPass on Renderer3D {
     final p5 = view.projection.storage[5];
     final ortho = view.projection.storage[15] != 0;
     _occluderPicks.clear();
-    for (final instance in [..._inView, ..._hiddenOccluders]) {
-      final mesh = instance.occluder;
-      if (mesh == null) continue;
+    void consider(MeshInstance instance) {
+      if (instance.occluder == null) return;
       final b = instance.bounds;
       b.centerInto(_centre);
       final dx = b.max.x - b.min.x, dy = b.max.y - b.min.y, dz = b.max.z - b.min.z;
       final r = 0.5 * math.sqrt(dx * dx + dy * dy + dz * dz);
       final d = _centre.distanceTo(eye);
       final size = ortho ? r * p5 : (d <= r ? double.infinity : r * p5 / d);
-      if (size < settings.minOccluderSize) continue;
+      if (size < settings.minOccluderSize) return;
       _occluderPicks.add((size, d, instance));
     }
+
+    _inView.forEach(consider);
+    _hiddenOccluders.forEach(consider);
     // the biggest on screen within the budgets, then drawn nearest first:
     // what lies behind a near one skips the tiles it already covers
     _occluderPicks.sort((a, b) => b.$1.compareTo(a.$1));

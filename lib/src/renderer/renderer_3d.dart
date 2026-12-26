@@ -88,6 +88,16 @@ final class BloomSettings {
   int levels = 5;
 }
 
+/// Hears what a frame's drawing is at, piece within piece: a profiler, set
+/// as [Renderer3D.trace].
+abstract interface class RenderTrace {
+  /// [name] begins, inside whatever has begun and not ended.
+  void begin(String name);
+
+  /// What began last ends. A frame that fails leaves pieces open.
+  void end();
+}
+
 /// What the last frame did.
 final class Render3DStats {
   /// Draw calls issued, the shadow pass's included.
@@ -480,6 +490,10 @@ final class Renderer3D {
 
   /// What the last [render] did.
   final Render3DStats stats = Render3DStats();
+
+  /// Told what each frame's drawing is at, on the UI thread; null (the
+  /// default) for nobody.
+  RenderTrace? trace;
 
   /// Whether to multisample (when the device can).
   bool msaa = true;
@@ -894,6 +908,8 @@ final class Renderer3D {
       surface.resize(width, height);
     }
 
+    final trace = this.trace;
+    trace?.begin('Prepare');
     device.beginFrame();
     _resetStats();
     _bakePendingImpostors();
@@ -914,12 +930,18 @@ final class Renderer3D {
     _gpuViewProjection.setProduct(_gpuProjection, view.view);
     _viewmodelViewProjection(view);
 
+    trace
+      ?..end()
+      ..begin('Find what is seen');
     _collect(scene, view);
     // what was seen too small read in, what was not needed dropped
     textureStreaming.update(
       _lodFrame,
       (t, levels) => uploader.textureOf(levels, srgb: t.format.isSrgb),
     );
+    trace
+      ?..end()
+      ..begin('Lights and shadows');
     _pickLights(scene, view);
     _fitShadows(scene, view, surface);
     _fitLightShadows(scene, view);
@@ -929,10 +951,16 @@ final class Renderer3D {
             _postOf(view).motionBlur > 0)) {
       _findMovers(view, past, height);
     }
+    trace
+      ?..end()
+      ..begin('Pack joints and lights');
     final joints = skinning == SkinningMode.texture
         ? _packPalettes(scene)
         : null;
     final lightData = _packLights();
+    trace
+      ?..end()
+      ..begin('Record the passes');
 
     GpuSurfaceFrame? target;
     GpuCommands? commands;
@@ -974,12 +1002,16 @@ final class Renderer3D {
       rethrow;
     }
 
+    trace
+      ?..end()
+      ..begin('Submit');
     final Future<bool> done;
     try {
       done = commands.submit(present: target);
     } finally {
       targets.endFrame(frame: frame);
     }
+    trace?.end();
     _inFlight++;
     unawaited(
       done.then(
@@ -1022,8 +1054,12 @@ final class Renderer3D {
     final caps = device.caps;
     final hdr = _hdr;
     final samples = msaa && caps.msaa && !(hdr && temporal.enabled) ? 4 : 1;
+    final trace = this.trace?..begin('Shadow maps');
     final sunMap = _cascades > 0 ? _sunShadowPass(commands, joints) : null;
     _lightShadowPass(commands, joints);
+    trace
+      ?..end()
+      ..begin('Scene');
     final env = scene.environment;
     final bindings = _LitBindings(
       frameUniforms,
@@ -1164,8 +1200,11 @@ final class Renderer3D {
     if (!filled) _drawWireframe(pass, joints);
     if (scene.overlays.isNotEmpty) _drawOverlays(pass, scene.overlays, joints);
 
+    trace?.end();
     if (hdr) {
+      trace?.begin('Finish the picture');
       _postProcess(commands, target, scene, view, past, joints, resolved);
+      trace?.end();
     }
   }
 

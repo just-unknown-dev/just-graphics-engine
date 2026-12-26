@@ -10,6 +10,7 @@ export 'aabb_tree.dart';
 export 'occlusion.dart';
 export 'batch_lod.dart' hide LodPick;
 export 'dynamic_resolution.dart';
+export 'gpu_cost.dart';
 export 'gpu_environment_map.dart';
 export 'gpu_model.dart';
 export 'texture_streaming.dart';

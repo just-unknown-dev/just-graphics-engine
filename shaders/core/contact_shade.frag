@@ -32,15 +32,10 @@ vec3 point_in(ivec2 at) {
   return view_point((vec2(at) + 0.5) / contact.size.xy, depth, contact.lens, contact.lens_offset);
 }
 
-void main() {
-  // The first of the 2x2 pixels this one stands for.
-  ivec2 at = ivec2(v_texcoord * contact.size.xy - 0.75);
-  vec3 p = point_in(at);
+// How open the surface at [p], in pixel [at], is.
+float open_at(ivec2 at, vec3 p) {
   float depth = p.z;
-  float radius = contact.options.x;
-  float reach = contact.options.y;
-  frag_color = vec4(1.0, depth, 0.0, 1.0);
-  if (depth >= reach || depth < DEPTH_HELD) return;
+  float radius = contact.options.x, reach = contact.options.y;
   // The surface's facing, from the neighbour nearest in depth each way.
   vec3 right = point_in(at + ivec2(1, 0)) - p;
   vec3 left = p - point_in(at - ivec2(1, 0));
@@ -59,7 +54,7 @@ void main() {
   // Its reach on screen, in pixels.
   vec2 span = min(abs(contact.lens.xy) * radius / w * 0.5, vec2(0.2)) * contact.size.xy;
   // Smaller than a pixel or two: nothing to find.
-  if (span.y < 2.0) return;
+  if (span.y < 2.0) return 1.0;
   // Sixteen turns and four starts, each once in any 4x4 pixels, which the
   // blur then takes together.
   ivec2 cell = ivec2(gl_FragCoord.xy);
@@ -109,5 +104,15 @@ void main() {
   // blur after) is how open it is.
   open = max(open / float(SLICES), 0.0);
   open = mix(open, 1.0, smoothstep(reach * 0.7, reach, depth));
-  frag_color = vec4(open, depth, 0.0, 1.0);
+  return open;
+}
+
+void main() {
+  // The first of the 2x2 pixels this one stands for.
+  ivec2 at = ivec2(v_texcoord * contact.size.xy - 0.75);
+  vec3 p = point_in(at);
+  float reach = contact.options.y;
+  // No return in main: Direct3D's compiler can crash on one.
+  bool shaded = p.z >= DEPTH_HELD && p.z < reach;
+  frag_color = vec4(shaded ? open_at(at, p) : 1.0, p.z, 0.0, 1.0);
 }

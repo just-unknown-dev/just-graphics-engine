@@ -45,10 +45,40 @@ final class InstanceBatch {
   /// metres: small things far away (the grass of the next field).
   double maxDistance = double.infinity;
 
+  /// Beyond this many metres fewer of its instances are drawn, the first
+  /// ones, down to none at [maxDistance]: grass thins out rather than
+  /// ending. Give them in no order. Without a [lod].
+  double thinFrom = double.infinity;
+
+  /// How many of its instances are drawn [distance] metres off.
+  int countAt(double distance) {
+    if (distance <= thinFrom) return _count;
+    final way = maxDistance - thinFrom;
+    if (!way.isFinite || way <= 0) return _count;
+    return (_count * (1 - (distance - thinFrom) / way)).round().clamp(0, _count);
+  }
+
   /// Each instance at its own level of detail (and fading out before
   /// [maxDistance]); null: all at the primitive's own, popping out at
   /// [maxDistance]. Set before [setInstances].
   BatchLod? lod;
+
+  /// How far its instances lean in the wind, as [MeshInstance.sway].
+  double get sway => _sway;
+  set sway(double value) {
+    if (value == _sway) return;
+    _sway = value;
+    _writeSway();
+    _revision++;
+  }
+
+  double _sway = 0;
+
+  void _writeSway() {
+    for (var i = 0; i < _count; i++) {
+      _data[i * kBatchInstanceFloats + 3] = _sway;
+    }
+  }
 
   /// What one instance takes up, in its own space; null: [primitive]'s
   /// bounds. An impostor's batch (whose primitive is not what it draws)
@@ -151,6 +181,7 @@ final class InstanceBatch {
     }
     _count = worlds.length;
     _mirrored = worlds.isNotEmpty && isMirrored(worlds.first);
+    if (_sway != 0) _writeSway();
     _revision++;
     final lod = this.lod;
     if (lod != null) _placeSpheres(worlds, lod);

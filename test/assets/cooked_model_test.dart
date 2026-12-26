@@ -241,7 +241,7 @@ void main() {
       );
     });
 
-    test('a material keeps its UV mode and layers', () {
+    test('a material keeps its UV mode, layers and glow at night', () {
       final bytes = CookedModel.write(
         _withMaterials(const [
           Material3DData(
@@ -250,12 +250,15 @@ void main() {
             layered: true,
             layerTiling: (1, 2, 3, 4),
           ),
+          Material3DData(name: 'window', glowsAtNight: true),
         ]),
       );
-      final back = CookedModel.read(bytes).materials.single;
+      final materials = CookedModel.read(bytes).materials;
+      final back = materials.first;
       expect(back.uvMode, UvMode.world);
       expect(back.layered, isTrue);
       expect(back.layerTiling, (1.0, 2.0, 3.0, 4.0));
+      expect([for (final m in materials) m.glowsAtNight], [false, true]);
     });
 
     test('a file cut short is a FormatException, not a RangeError', () async {

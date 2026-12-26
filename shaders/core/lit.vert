@@ -29,11 +29,14 @@ out vec4 v_color;
 flat out float v_fade;
 
 #include "shaders/core/instance.glsl"
+#include "shaders/core/sway.glsl"
 
 void main() {
-  mat4 model = mat4(model_0, model_1, model_2, model_3);
+  // model_0.w: how far it sways.
+  mat4 model = mat4(vec4(model_0.xyz, 0.0), model_1, model_2, model_3);
   mat3 normal_matrix = mat3(normal_0.xyz, normal_1.xyz, normal_2.xyz);
   vec4 world = model * vec4(position, 1.0);
+  world.xyz = swayed(world.xyz, model_3.xyz, model_0.w, frame.wind);
   gl_Position = frame.view_projection * world;
   v_world = world.xyz;
   v_normal = normal_matrix * normal;

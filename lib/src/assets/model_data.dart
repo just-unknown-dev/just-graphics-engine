@@ -328,6 +328,7 @@ final class Material3DData {
     this.uvMode = UvMode.natural,
     this.layered = false,
     this.layerTiling = const (1.0, 1.0, 1.0, 1.0),
+    this.glowsAtNight = false,
   });
 
   /// The material used where a primitive names none.
@@ -398,6 +399,11 @@ final class Material3DData {
   /// How many times each of the four layers repeats per metre.
   final (double, double, double, double) layerTiling;
 
+  /// Whether its emissive glows by night only, as much as the scene's
+  /// `Environment.night` says: lit windows, street lamps. Not for a
+  /// [layered] material, which has no emissive.
+  final bool glowsAtNight;
+
   /// This material with the given fields changed; every other field,
   /// [uvMode], [layered] and [layerTiling] included, kept.
   Material3DData copyWith({
@@ -421,6 +427,7 @@ final class Material3DData {
     UvMode? uvMode,
     bool? layered,
     (double, double, double, double)? layerTiling,
+    bool? glowsAtNight,
   }) => Material3DData(
     name: name ?? this.name,
     baseColor: baseColor ?? this.baseColor,
@@ -443,6 +450,7 @@ final class Material3DData {
     uvMode: uvMode ?? this.uvMode,
     layered: layered ?? this.layered,
     layerTiling: layerTiling ?? this.layerTiling,
+    glowsAtNight: glowsAtNight ?? this.glowsAtNight,
   );
 }
 

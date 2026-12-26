@@ -174,5 +174,29 @@
     "ExposureFragment": {
         "type": "fragment",
         "file": "shaders/core/exposure.frag"
+    },
+    "SkyViewFragment": {
+        "type": "fragment",
+        "file": "shaders/core/sky_view.frag"
+    },
+    "SceneDepthFragment": {
+        "type": "fragment",
+        "file": "shaders/core/scene_depth.frag"
+    },
+    "RainVertex": {
+        "type": "vertex",
+        "file": "shaders/core/rain.vert"
+    },
+    "RainFragment": {
+        "type": "fragment",
+        "file": "shaders/core/rain.frag"
+    },
+    "WaterVertex": {
+        "type": "vertex",
+        "file": "shaders/core/water.vert"
+    },
+    "WaterFragment": {
+        "type": "fragment",
+        "file": "shaders/core/water.frag"
     }
 }

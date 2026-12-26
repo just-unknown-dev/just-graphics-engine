@@ -89,7 +89,11 @@ Shaders are GLSL (`shaders/core/`). `hook/build.dart` runs at app build time and
 | `far.frag` | A shadow map's square, or one light's, wiped before it is drawn again |
 | `shadow_masked.vert`, `shadow_skinned*_masked.vert`, `shadow_masked.frag` | Alpha-masked casters, cut out by their base colour's alpha and cutoff |
 | `fullscreen.vert` | One screen-covering triangle at the far plane |
-| `sky.frag` | Gradient sky behind everything |
+| `sky.frag` | The sky behind everything: a gradient, a skybox, or the air's with clouds, sun, moon and stars |
+| `sky_view.frag` | The air's light by direction, drawn into a small map the sky and the fog read |
+| `water.vert`, `water.frag` | A water surface: waves, reflections, what is under it, foam |
+| `rain.vert`, `rain.frag` | Rain and snow round the camera |
+| `scene_depth.frag` | How far the opaque picture is, copied for the water to read |
 | `contact_shade.frag`, `contact_blur.frag` | Soft shade where surfaces meet (GTAO), at half size, and its blur |
 | `velocity.vert`, `velocity_skinned.vert`, `velocity.frag` | How far moving things moved on screen since the last frame |
 | `temporal.frag` | Temporal anti-aliasing, and making a full picture up from a smaller one |
@@ -194,6 +198,19 @@ Measured 2026-10-09: 2,000 moving instances cost 1.3 ms of CPU per frame on the 
 - **Image-based light** (`Environment.map`, `GpuEnvironmentMap`): a small half-float cube of the surroundings — the gradient sky, or an equirectangular `.hdr` skybox — built on another isolate (`EnvironmentMapData`). Its levels, down to 2×2 (as many as Flutter GPU takes for a cube, which leaves out 1×1), are GGX-prefiltered on the CPU, level m for roughness m / (levels - 1); `GpuEnvironmentMap.maxLod` keeps that spacing, so a surface reads the level blurred for its roughness. A large panorama is averaged down to about four pixels a texel before it is sampled, so a small bright sun keeps its light. Its diffuse light is nine spherical-harmonic coefficients. The lit shader takes diffuse ambient from the harmonics and reflections from the cube (`textureLod` by roughness, with Karis' analytic environment BRDF, so no lookup texture); without a map it keeps the hemisphere light. Faces follow the shared cube convention (`EnvironmentMapData.directionOf`) in the renderer's axes (+Y down); a GPU test checks each face lands where its axis points. `Environment.skybox` draws the map as the sky too.
 - **Soft particles** read the scene's depth, which Flutter GPU can't sample from a depth texture and OpenGL ES can't write beside the colour (no multiple render targets). So a frame holding a soft particle (`ParticleDraw3D.soft`) first draws its opaque draws and batches again through the shadow casters' pipelines, from the camera, into an `r32f` target at `softParticleScale` of the pixels (`_sceneDepthPass`): each fragment's distance along the view, in metres. Where nothing is drawn it holds a far value. It costs about one draw call per opaque run or batch — the scene's opaque draw count again — so it is on only in such frames, and just_game_engine asks for it at high quality only.
 
+## The world outdoors
+
+Everything here is off until the scene's `Environment` asks for it, and works on Vulkan, OpenGL ES 3 and WebGL 2.
+
+- **Air** (`Environment.atmosphere`, `AtmosphereSettings`): `AtmosphereTables` works out how air, haze and ozone scatter the light of a sun and a moon, on the CPU and another isolate (`Renderer3D.prepareWorld`; about a tenth of a second, again only when `haze` changes), as two small textures. `sky_view.frag` makes a map of the whole sky from them, drawn again only when what lights it moves; `sky.frag` and the fog read that map, so a sky costs no more than a skybox. `AtmosphereLight.lightOf` gives the sunlight that reaches the ground, and `AtmosphereTables.environment` an environment map of the sky to light the scene with. It needs an HDR target; without one the caller's gradient is drawn.
+- **Clouds** (`Environment.clouds`, `CloudSettings3D`): a layer of noise stepped through on the sky, with high wisps over it. Their shadows on the land (`clouds.glsl`) read the same noise, so shadow and cloud agree.
+- **Fog in height**: `fogThinning` and `fogBase` make it a layer (worked out exactly along the ray), and `fogSun` brightens it toward the sun. With the air on, far things take the colour of the sky behind them.
+- **Wind** (`Environment.wind`, `WindSettings3D`): `sway.glsl` leans what has a `sway` (`MeshInstance.sway`, `InstanceBatch.sway`) in the lit, shadow, velocity and wireframe shaders alike. A mesh is rooted at its own origin; it bends more the higher it is, its size kept. Not for skinned meshes or impostors.
+- **Wet ground** (`wetness`, `puddles`): darker and smoother where it faces up, with puddles on level ground. What is under a roof stays dry: a **cover map**, 256 × 256 over 110 m round the camera, holds the highest thing at each spot, drawn from above through the shadow casters' pipelines, a part at a time as the camera moves.
+- **Rain and snow** (`Environment.precipitation`): one instanced draw of a box of drops that wraps round the camera, moved in the vertex shader. A drop under the cover map's height is not drawn, so none falls indoors.
+- **Water** (`Render3DScene.waters`, `WaterSurface`): up to four long waves moved in the vertex shader over a grid round the camera, small ripples in the fragment shader. `WaterSurface.heightAt` gives the drawn height on the CPU, for boats. What is under it shows through a copy of the scene's picture and depth, darker with depth; it reflects the environment map and the sun, foams at shores and crests, and from below it shows the sky through Snell's window. Water is drawn after the opaque scene and before what is blended.
+- `Material3DData.glowsAtNight` scales a material's glow by `Environment.night`: lit windows, with no change to a scene's materials at dusk.
+
 ## Draw cost on phones
 
 Measured on a Pixel 8 (Vulkan, profile build) with a benchmark app run through `flutter drive --profile` (not part of the package):
@@ -219,6 +236,8 @@ just_game_engine's 3D (`package:just_game_engine/just_game_engine_3d.dart`) draw
 - **Bindings outlive draws.** A render pass keeps buffers, uniforms and textures bound until `clearBindings()`. Binding another pipeline and drawing with the previous pipeline's bindings still attached makes Impeller build an invalid descriptor layout (a crash on Vulkan). `GpuPass.setPipeline` clears bindings whenever the pipeline changes.
 - **One render pass per command buffer.** Two passes in one flutter_gpu command buffer, where the second samples what the first drew, crash on Vulkan. `GpuCommands` gives every pass a command buffer of its own and submits them in order (no waiting in between is needed).
 - **Mip limit**, see Assets.
+- **Binding what a shader doesn't have.** Binding a texture the shader doesn't declare — or that its compiler took out as unused — crashes natively, with no message. The passes ask the pipeline what it has.
+- **Early returns on Windows.** Direct3D's compiler, under ANGLE, can fail or crash on a fragment shader that returns early from `main()` or samples with implicit gradients after a branch. Take the gradients first (`textureGrad`) or use `textureLod`, put the branch in a function, and keep `main()` to one end.
 - **API churn.** 3.47 made `ShaderLibrary.fromAsset` asynchronous and moved draw counts onto `draw`/`drawIndexed`. flutter_gpu calls stay inside `lib/src/gpu/` (the backend and the shader bundle loader).
 - **Crashes look like hangs in tests.** A native crash ends a `flutter test` run with "did not complete" and no message; run the same code under `flutter test` with stderr unfiltered to see SwiftShader's warnings.
 

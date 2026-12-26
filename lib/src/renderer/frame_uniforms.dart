@@ -90,7 +90,7 @@ extension _FrameUniforms on Renderer3D {
         past.known &&
         past.contactKnown &&
         viewMode == Render3DViewMode.lit;
-    if (shaded) {
+    if (past != null && past.known && past.contactKnown) {
       final f = past.forward;
       w
         ..matrix4(at('previous_view_projection'), past.viewProjection)
@@ -107,7 +107,11 @@ extension _FrameUniforms on Renderer3D {
     if (clip != null) {
       w.vec4(at('clip_plane'), clip.$1, clip.$2, clip.$3, clip.$4);
     }
-    if (env.fogDensity > 0) {
+    final under = _world.above;
+    if (under != null) {
+      final (r, g, b) = _underWater(scene, under);
+      w.vec4(at('fog'), r, g, b, 2.3 / math.max(under.clarity * 1.6, 0.1));
+    } else if (env.fogDensity > 0) {
       w
         ..vec4(
           at('fog'),
@@ -116,25 +120,41 @@ extension _FrameUniforms on Renderer3D {
           env.fogColor.$3,
           env.fogDensity,
         )
-        ..vec4(at('fog_params'), env.fogStart, 0, 0, 0);
+        ..vec4(
+          at('fog_params'),
+          env.fogStart,
+          math.max(env.fogThinning, 0),
+          env.fogBase - scene.origin.y,
+          sun.enabled ? env.fogSun : 0,
+        );
     }
+    _writeWeather(w, at, scene);
     final v = view.view.storage;
     w.vec4(at('camera_forward'), v[2], v[6], v[10], v[14]);
     final map = env.map;
     if (map != null) {
       // Level m was blurred for roughness m / maxLod: lod = roughness ·
       // maxLod, whatever count of levels the device kept.
-      w.vec4(at('ibl'), env.reflections, map.maxLod, 1, 0);
+      final bright = env.mapBrightness;
+      w.vec4(
+        at('ibl'),
+        env.reflections * bright,
+        map.maxLod,
+        1,
+        _skyBrightness(env),
+      );
       final sh = at('sh');
       for (var i = 0; i < 9; i++) {
         w.vec4(
           sh + i * 16,
-          map.sh[i * 3],
-          map.sh[i * 3 + 1],
-          map.sh[i * 3 + 2],
+          map.sh[i * 3] * bright,
+          map.sh[i * 3 + 1] * bright,
+          map.sh[i * 3 + 2] * bright,
           0,
         );
       }
+    } else {
+      w.vec4(at('ibl'), 0, 0, 0, _skyBrightness(env));
     }
     // The filter goes for every light's shadows.
     w.vec4(
@@ -177,6 +197,25 @@ extension _FrameUniforms on Renderer3D {
     return w.bytes;
   }
 
+  /// How bright the sky's picture is drawn, 0 where it is not.
+  double _skyBrightness(Environment env) =>
+      _skyFromAir(env) && _world.skyKnown ? env.atmosphere.brightness : 0;
+
+  /// What light in [water] looks like from inside it.
+  (double, double, double) _underWater(Render3DScene scene, WaterSurface water) {
+    final (r, g, b) = _lightAbove(scene.environment);
+    final sun = scene.sun;
+    final s = sun.enabled
+        ? sun.intensity * math.max(sun.direction.y, 0) / math.pi
+        : 0.0;
+    final (cr, cg, cb) = water.color;
+    return (
+      cr * (r + s * sun.color.$1),
+      cg * (g + s * sun.color.$2),
+      cb * (b + s * sun.color.$3),
+    );
+  }
+
   ByteData _skyBlock(
     GpuPipeline sky,
     Render3DScene scene,
@@ -187,6 +226,8 @@ extension _FrameUniforms on Renderer3D {
     final w = _writers.of(block);
     int at(String member) => block.offsetOf(member)!;
     final env = scene.environment;
+    final under = _world.above;
+    final fog = under == null ? env.fogColor : _underWater(scene, under);
     _inverse.copyInverse(_gpuViewProjection);
     w
       ..matrix4(at('inverse_view_projection'), _inverse)
@@ -194,24 +235,132 @@ extension _FrameUniforms on Renderer3D {
       ..vec4(at('zenith'), env.zenith.$1, env.zenith.$2, env.zenith.$3, 1)
       ..vec4(at('horizon'), env.horizon.$1, env.horizon.$2, env.horizon.$3, 1)
       ..vec4(at('ground'), env.ground.$1, env.ground.$2, env.ground.$3, 1)
-      ..vec4(at('options'), env.exposure, toDisplay ? 1 : 0, 0, 0)
+      ..vec4(
+        at('options'),
+        env.exposure,
+        toDisplay ? 1 : 0,
+        env.wind.time % 3600,
+        0,
+      )
       // How far fog reaches into the sky: what it hides at 300 m.
       ..vec4(
         at('fog'),
-        env.fogColor.$1,
-        env.fogColor.$2,
-        env.fogColor.$3,
-        env.fogDensity > 0 ? 1 - math.exp(-env.fogDensity * 300) : 0,
+        fog.$1,
+        fog.$2,
+        fog.$3,
+        under != null
+            ? 1
+            : env.fogDensity > 0
+            ? 1 - math.exp(-env.fogDensity * 300)
+            : 0,
       );
+    final sun = scene.sun;
+    if (under != null) {
+      w.vec4(at('fog_shape'), 1e4, 0, 0, 0);
+    } else if (env.fogDensity > 0) {
+      final thin = env.fogThinning;
+      w.vec4(
+        at('fog_shape'),
+        // What lies over the camera, whatever way fog thins to.
+        thin <= 0
+            ? 0
+            : env.fogDensity /
+                  thin *
+                  math.exp(
+                    (thin *
+                            (view.cameraPosition.y -
+                                (env.fogBase - scene.origin.y)))
+                        .clamp(-40.0, 3.0),
+                  ),
+        sun.enabled ? env.fogSun : 0,
+        0,
+        0,
+      );
+    }
     final map = env.map;
     final skybox = env.skybox && map != null;
+    final air = env.atmosphere;
+    final fromAir = _skyFromAir(env) && _world.skyKnown;
     w.vec4(
       at('skybox'),
-      skybox ? 1 : 0,
+      skybox ? 1 : (fromAir ? 2 : 0),
       skybox ? env.skyboxBlur.clamp(0.0, 1.0) * map.maxLod : 0,
       toDisplay ? 1 : Renderer3D._farCode,
       0,
     );
+    if (fromAir) {
+      final tables = _world.air!;
+      final (r, g, b) = tables.sunlight(air.sun.x, air.sun.y, air.sun.z);
+      final (mr, mg, mb) = tables.sunlight(air.moon.x, air.moon.y, air.moon.z);
+      final (sr, sg, sb) = air.sunLight;
+      // The disc is far brighter than anything it lights; no brighter than
+      // bloom can take.
+      const disc = 24.0;
+      final turn = air.starTurn;
+      final glow = air.moonGlow;
+      w
+        ..vec4(
+          at('sun'),
+          air.sun.x,
+          air.sun.y,
+          air.sun.z,
+          math.cos(air.sunSize),
+        )
+        ..vec4(
+          at('sun_light'),
+          r * sr * disc,
+          g * sg * disc,
+          b * sb * disc,
+          air.brightness,
+        )
+        ..vec4(
+          at('moon'),
+          air.moon.x,
+          air.moon.y,
+          air.moon.z,
+          _world.sky == null || air.moon.y > 0.05 ? 0 : air.moonSize,
+        )
+        ..vec4(at('moon_light'), mr * glow, mg * glow, mb * glow, air.stars)
+        ..vec4(at('night'), air.night.$1, air.night.$2, air.night.$3, 0)
+        ..vec4(at('star_turn'), turn.x, turn.y, turn.z, turn.w);
+    }
+    final clouds = env.clouds;
+    final overcast = _world.sky != null && !skybox && under == null;
+    final (x, z, per, threshold) = _cloudPlace(scene);
+    final (r, g, b) = _lightAbove(env);
+    // A light just under the horizon still reaches clouds.
+    final d = sun.direction;
+    final lit = sun.enabled ? sun.intensity : 0.0;
+    w
+      ..vec4(at('clouds'), x, z, per, overcast ? threshold : 2)
+      ..vec4(
+        at('cloud_shape'),
+        math.max(clouds.height + scene.origin.y + view.cameraPosition.y, 50),
+        clouds.softness.clamp(0.02, 1.0),
+        clouds.depth,
+        clouds.density,
+      )
+      ..vec4(
+        at('cloud_sun'),
+        sun.color.$1 * lit,
+        sun.color.$2 * lit,
+        sun.color.$3 * lit,
+        0,
+      )
+      ..vec4(
+        at('cloud_way'),
+        -d.x,
+        -d.y,
+        -d.z,
+        overcast ? clouds.wisps.clamp(0.0, 1.0) : 0,
+      )
+      ..vec4(
+        at('cloud_sky'),
+        r * 0.75,
+        g * 0.75,
+        b * 0.75,
+        clouds.steps.clamp(1, 16).toDouble(),
+      );
     return w.bytes;
   }
 
@@ -278,7 +427,7 @@ extension _FrameUniforms on Renderer3D {
       )
       ..vec4(
         at('layers'),
-        m.layerTiling.$1,
+        m.layered ? m.layerTiling.$1 : (m.glowsAtNight ? 1 : 0),
         m.layerTiling.$2,
         m.layerTiling.$3,
         m.layerTiling.$4,

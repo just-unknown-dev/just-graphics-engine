@@ -16,6 +16,7 @@ import 'posed_model.dart';
 import 'projected_decal.dart';
 import 'skinning.dart';
 import 'still_instances.dart';
+import 'water.dart';
 
 /// glTF is +Y up; the engine is +Y down with +Z into the screen. A 180°
 /// turn about X takes one to the other. It is a rotation, not a mirror, so
@@ -90,6 +91,19 @@ final class MeshInstance {
   }
 
   bool _uvInMetres = false;
+
+  /// How far it leans in the scene's wind ([Environment.wind]): metres a
+  /// metre of its height in a strong one, more the higher it is. 0.1 for a
+  /// tree, 0.4 for grass; 0 stands still. It is rooted at its own origin.
+  /// Not for a skinned mesh or an impostor.
+  double get sway => _sway;
+  set sway(double value) {
+    if (value == _sway) return;
+    _sway = value;
+    stillPacked = null;
+  }
+
+  double _sway = 0;
 
   /// World from local.
   final Matrix4 world = Matrix4.identity();
@@ -347,10 +361,13 @@ final class Render3DScene {
   final Vector3 origin = Vector3.zero();
 
   /// The world's origin moved by [by]: every point is that much less from
-  /// now on. Moves [stills]; the rest is for whoever placed it. What a
-  /// view keeps from the frame before stays right.
+  /// now on. Moves [stills] and [waters]; the rest is for whoever placed
+  /// it. What a view keeps from the frame before stays right.
   void shiftOrigin(Vector3 by) {
     stills.shift(by);
+    for (final water in waters) {
+      water.shiftOrigin(by);
+    }
     origin.add(by);
   }
 
@@ -395,6 +412,10 @@ final class Render3DScene {
   /// shadowed as they are), kept apart so whoever fills [batches] from a
   /// world never clears them. Usually [InstanceBatch.streamed].
   final List<InstanceBatch> particleMeshes = [];
+
+  /// Seas, lakes and pools, drawn after the sky and what is solid, before
+  /// what is seen through.
+  final List<WaterSurface> waters = [];
 
   /// The sun.
   final Directional3DLight sun = Directional3DLight();

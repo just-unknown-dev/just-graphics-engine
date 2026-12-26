@@ -3,6 +3,7 @@ import 'package:meta/meta.dart' show internal;
 
 import '../assets/model_data.dart' show Light3DKind;
 import 'gpu_environment_map.dart';
+import 'world_settings.dart';
 
 /// The sun: light travelling along [direction].
 final class Directional3DLight {
@@ -202,10 +203,48 @@ final class Environment {
   /// Metres from the camera where fog begins.
   double fogStart = 0;
 
+  /// How fast fog thins going up, per metre: 0 for the same everywhere,
+  /// 0.02 for a layer some fifty metres deep.
+  double fogThinning = 0;
+
+  /// The world height (+Y is down) fog is as thick as [fogDensity] at, when
+  /// it thins upward.
+  double fogBase = 0;
+
+  /// How brightly the sun shows in fog looking toward it, 0 for not at all.
+  double fogSun = 0;
+
+  /// The sky as the air makes it, in place of the gradient. Off by default.
+  final AtmosphereSettings atmosphere = AtmosphereSettings();
+
+  /// Clouds over the sky, and their shadows. None by default.
+  final CloudSettings3D clouds = CloudSettings3D();
+
+  /// What leans what sways, drives the rain and moves with time.
+  final WindSettings3D wind = WindSettings3D();
+
+  /// Rain or snow round the camera. None by default.
+  final PrecipitationSettings precipitation = PrecipitationSettings();
+
+  /// How wet surfaces under the open sky are, 0..1: darker, and shining.
+  double wetness = 0;
+
+  /// The share of level ground that stands under puddles, 0..1, where it is
+  /// wet.
+  double puddles = 0;
+
+  /// How much of what glows only by night glows now, 0..1
+  /// ([Material3DData.glowsAtNight]).
+  double night = 1;
+
   /// What surrounds the scene, for its ambient light and reflections (and
   /// the [skybox]); null for the hemisphere light ([ambientSky],
   /// [ambientGround]).
   GpuEnvironmentMap? map;
+
+  /// How bright [map] is beside how it was made: its diffuse light and its
+  /// reflections.
+  double mapBrightness = 1;
 
   /// How strong [map]'s reflections are: 0 for none (its diffuse light
   /// still counts).

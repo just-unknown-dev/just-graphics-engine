@@ -15,6 +15,7 @@ in vec4 v_clip;
 in float v_soft;
 
 #include "shaders/core/frame.glsl"
+#include "shaders/core/fog.glsl"
 
 uniform Particles {
   vec4 camera_right;   // xyz: the camera's x axis in the world
@@ -59,8 +60,7 @@ void main() {
     alpha *= fade;
   }
   if (frame.fog.a > 0.0) {
-    float d = max(distance(v_world, frame.camera_position.xyz) - frame.fog_params.x, 0.0);
-    float kept = exp(-frame.fog.a * d);
+    float kept = 1.0 - fog_share(v_world);
     // Light added fades away; what is laid over turns the fog's colour.
     rgb = rgb * kept + frame.fog.rgb * alpha * (1.0 - kept);
   }

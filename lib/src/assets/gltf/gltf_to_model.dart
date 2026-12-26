@@ -313,6 +313,11 @@ Material3DData _material(Map<String, dynamic> m) {
     alphaCutoff: (m['alphaCutoff'] as num?)?.toDouble() ?? 0.5,
     doubleSided: m['doubleSided'] as bool? ?? false,
     unlit: ext.containsKey('KHR_materials_unlit'),
+    // Our own, as a custom property in the modelling program.
+    glowsAtNight: switch (m['extras']) {
+      {'glowsAtNight': final Object v} => v == true || v == 1,
+      _ => false,
+    },
   );
 }
 

@@ -79,7 +79,7 @@ vec2 local_uv(vec3 q, vec3 view, vec3 d, float radius) {
 }
 
 void main() {
-  mat4 model = mat4(model_0, model_1, model_2, model_3);
+  mat4 model = mat4(vec4(model_0.xyz, 0.0), model_1, model_2, model_3);
   mat3 normal_matrix = mat3(normal_0.xyz, normal_1.xyz, normal_2.xyz);
   float scale = max(length(model_0.xyz), max(length(model_1.xyz), length(model_2.xyz)));
   float radius = impostor.params.y;

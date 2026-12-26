@@ -59,10 +59,27 @@ vec3 history_at(vec2 uv) {
   vec2 p3 = (middle + 2.0) / size;
   vec2 p12 = (middle + w2 / w12) / size;
   float a = w12.x * w0.y, b = w0.x * w12.y, c = w12.x * w12.y, d = w3.x * w12.y, e = w12.x * w3.y;
-  vec3 sum = texture(history, vec2(p12.x, p0.y)).rgb * a + texture(history, vec2(p0.x, p12.y)).rgb * b +
-             texture(history, p12).rgb * c + texture(history, vec2(p3.x, p12.y)).rgb * d +
-             texture(history, vec2(p12.x, p3.y)).rgb * e;
+  vec3 sum = textureLod(history, vec2(p12.x, p0.y), 0.0).rgb * a + textureLod(history, vec2(p0.x, p12.y), 0.0).rgb * b +
+             textureLod(history, p12, 0.0).rgb * c + textureLod(history, vec2(p3.x, p12.y), 0.0).rgb * d +
+             textureLod(history, vec2(p12.x, p3.y), 0.0).rgb * e;
   return max(sum / (a + b + c + d + e), vec3(0.0));
+}
+
+// [now], the colour of this frame, with what was drawn at [before] of the last.
+vec3 with_history(vec2 before, vec3 now, vec3 mean, vec3 deviation, float closest, float spread) {
+  vec3 was = to_ycocg(squeeze(history_at(before)));
+  float speed = length((before - v_texcoord) * temporal.size.zw);
+  // Clipped toward the middle of the colours round the pixel: tighter the
+  // faster it moves.
+  vec3 reach = deviation * mix(1.6, 1.0, clamp(speed * 0.25, 0.0, 1.0)) + 1e-4;
+  vec3 off = was - mean;
+  vec3 over = abs(off) / reach;
+  float most = max(over.x, max(over.y, over.z));
+  if (most > 1.0) was = mean + off / most;
+  float share = temporal.options.x * mix(1.0, 1.8, clamp(speed * 0.05, 0.0, 1.0));
+  // A sample far from the pixel's middle says little about it.
+  share = clamp(share * mix(0.35, 1.0, closest) * (spread > 1.01 ? closest + 0.25 : 1.0), 0.02, 1.0);
+  return mix(was, now, share);
 }
 
 void main() {
@@ -103,21 +120,7 @@ void main() {
   vec2 before = uv_before(v_texcoord, nearest, nearest_at);
   bool known = temporal.options.y > 0.5 && all(greaterThanEqual(before, vec2(0.0))) &&
                all(lessThanEqual(before, vec2(1.0)));
-  if (!known) {
-    frag_color = vec4(stretch(from_ycocg(now)), code);
-    return;
-  }
-  vec3 was = to_ycocg(squeeze(history_at(before)));
-  float speed = length((before - v_texcoord) * temporal.size.zw);
-  // Clipped toward the middle of the colours round the pixel: tighter the
-  // faster it moves.
-  vec3 reach = deviation * mix(1.6, 1.0, clamp(speed * 0.25, 0.0, 1.0)) + 1e-4;
-  vec3 off = was - mean;
-  vec3 over = abs(off) / reach;
-  float most = max(over.x, max(over.y, over.z));
-  if (most > 1.0) was = mean + off / most;
-  float share = temporal.options.x * mix(1.0, 1.8, clamp(speed * 0.05, 0.0, 1.0));
-  // A sample far from the pixel's middle says little about it.
-  share = clamp(share * mix(0.35, 1.0, closest) * (spread.x > 1.01 ? closest + 0.25 : 1.0), 0.02, 1.0);
-  frag_color = vec4(stretch(from_ycocg(mix(was, now, share))), code);
+  // No return in main: Direct3D's compiler can crash on one.
+  vec3 mixed = known ? with_history(before, now, mean, deviation, closest, spread.x) : now;
+  frag_color = vec4(stretch(from_ycocg(mixed)), code);
 }

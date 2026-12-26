@@ -77,6 +77,7 @@ void main() {
           'KHR_materials_emissive_strength': {'emissiveStrength': 4},
           'KHR_materials_unlit': <String, dynamic>{},
         },
+        'extras': {'glowsAtNight': 1},
       });
       final plain = w.addMaterial(<String, dynamic>{});
       w.setScene([
@@ -102,11 +103,13 @@ void main() {
         (m.emissive, m.emissiveStrength, m.unlit),
         ((1.0, 1.0, 0.0), 4.0, true),
       );
+      expect(m.glowsAtNight, isTrue);
       final d = model.materials[plain];
       expect(
         (d.metallic, d.roughness, d.alphaMode, d.unlit),
         (1.0, 1.0, AlphaMode.opaque, false),
       );
+      expect(d.glowsAtNight, isFalse);
     },
   );
 

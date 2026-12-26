@@ -19,6 +19,15 @@
 * Soft shade where surfaces meet: `Renderer3D.contactShade` (`ContactShadeSettings`), off by default.
 * Temporal anti-aliasing: `Renderer3D.temporal` (`TemporalSettings`), off by default. With `Render3DView.sceneScale` below 1 it draws the scene smaller and makes a full-size picture up. Set `Render3DView.cut` when the camera jumps, and call `Render3DScene.shiftOrigin` when you move a scene's origin.
 * `Renderer3D.post` and `Render3DView.post` (`PostSettings3D`): exposure that adapts, white balance, lift, gamma and gain, contrast, saturation, a lookup table, depth of field, motion blur, vignette and grain. All neutral by default. `PostSettings3D.blend` mixes two.
+* The world outdoors, all off by default and on Vulkan, OpenGL ES and WebGL 2 alike:
+  * `Environment.atmosphere` (`AtmosphereSettings`): the sky as air makes it of a sun's and a moon's light, with stars. `Renderer3D.prepareWorld` works its tables out ahead; `AtmosphereTables` gives the sunlight at the ground and an environment map.
+  * `Environment.clouds` (`CloudSettings3D`): clouds, high wisps, and their shadows on the land.
+  * `Environment.fogThinning`, `fogBase` and `fogSun`: fog that lies low, and glows toward the sun.
+  * `Environment.wind` (`WindSettings3D`), with `MeshInstance.sway` and `InstanceBatch.sway`: grass and trees lean, and so do their shadows.
+  * `Environment.precipitation` (`PrecipitationSettings`): rain and snow, not under roofs. `wetness` and `puddles`: wet ground, dry under them.
+  * `Render3DScene.waters` (`WaterSurface`, `WaterWave`): water with waves, reflections, foam, a view under it, and `heightAt` for what floats.
+  * `Material3DData.glowsAtNight` and `Environment.night`: windows and lamps lit by night. A glTF material asks for it with the custom property `glowsAtNight`.
+  * `InstanceBatch.thinFrom`: fewer of a batch's copies the further it is.
 * `Renderer3D.hdr`: whether the scene is drawn in high dynamic range, which the three above need. `stats.velocityDrawCalls`.
 * `GpuTextureDesc.kept`: a texture passes draw over, and `GpuPass.setRegion`: the part of the targets a pass draws in.
 * `GpuBufferView.part`: a piece of a view.

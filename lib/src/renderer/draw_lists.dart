@@ -306,6 +306,7 @@ extension _DrawLists on Renderer3D {
       ..material = instance.material
       ..tint = instance.tint
       ..uvInMetres = instance.uvInMetres
+      ..sway = instance.sway
       ..skin = instance.skin
       ..localBounds = instance.localBounds
       ..layer = instance.layer
@@ -336,28 +337,8 @@ extension _DrawLists on Renderer3D {
       ..setPipeline(pipeline)
       ..setUniforms('Frame', b.frame)
       ..setUniforms('Lights', b.lights)
-      ..setTexture(
-        'shadow_texture',
-        b.shadowMap,
-        sampler: GpuSampler.nearestClamp,
-      )
-      ..setTexture(
-        'light_shadow_texture',
-        b.lightShadowMap,
-        sampler: GpuSampler.nearestClamp,
-      )
-      ..setTexture('light_data', b.lightData, sampler: GpuSampler.nearestClamp)
-      ..setTexture(
-        'contact_texture',
-        b.contact,
-        sampler: GpuSampler.nearestClamp,
-      )
-      ..setTexture(
-        'environment_texture',
-        b.environment,
-        sampler: GpuSampler.linearClamp,
-      )
       ..setDepth(write: !transparent, compare: GpuCompare.greater);
+    _bindScene(pass, b);
     if (skinned && !uniformSkins) {
       pass.setTexture(
         'joint_texture',
@@ -506,6 +487,7 @@ extension _DrawLists on Renderer3D {
         } else {
           InstanceBatch.writeInstance(_instanceData, p, instance.world);
           if (instance.uvInMetres) _instanceData[p + 27] = 1;
+          _instanceData[p + 3] = instance.sway;
         }
         _instanceData[p + 19] = instance.lodFade;
         // normal_1.w: its tint (not over the level of detail's debug colours)
@@ -523,6 +505,7 @@ extension _DrawLists on Renderer3D {
     final out = Float32List(kBatchInstanceFloats);
     InstanceBatch.writeInstance(out, 0, instance.world);
     if (instance.uvInMetres) out[27] = 1;
+    out[3] = instance.sway;
     return out;
   }
 

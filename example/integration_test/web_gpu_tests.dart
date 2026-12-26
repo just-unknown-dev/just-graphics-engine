@@ -23,6 +23,7 @@ import '../../test/renderer/skinning_gpu_test.dart' as skinning;
 import '../../test/renderer/srgb_gpu_test.dart' as srgb;
 import '../../test/renderer/texture_streaming_gpu_test.dart'
     as texture_streaming;
+import '../../test/renderer/world_gpu_test.dart' as world;
 
 void main() {
   group('device_test.dart', device.main);
@@ -41,4 +42,5 @@ void main() {
   group('skinning_gpu_test.dart', skinning.main);
   group('srgb_gpu_test.dart', srgb.main);
   group('texture_streaming_gpu_test.dart', texture_streaming.main);
+  group('world_gpu_test.dart', world.main);
 }

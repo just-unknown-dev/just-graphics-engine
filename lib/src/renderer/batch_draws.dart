@@ -167,7 +167,15 @@ extension _BatchDraws on Renderer3D {
         stats.occluded += batch.count;
         return;
       }
-      _batches.add(_batchDraw(batch, batch.primitive, batch.material));
+      var count = batch.count;
+      if (batch.thinFrom < double.infinity) {
+        final (near, far) = _distanceRange(batch.bounds, view.cameraPosition);
+        count = batch.countAt((near + far) / 2);
+        if (count == 0) return;
+      }
+      _batches.add(
+        _batchDraw(batch, batch.primitive, batch.material, count: count),
+      );
     }
 
     // What the scene's index finds in the frustum (the index is brought up

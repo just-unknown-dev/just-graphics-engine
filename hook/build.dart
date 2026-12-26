@@ -16,7 +16,9 @@ void main(List<String> args) async {
     );
     // Included by the shaders: an edit to one builds them again.
     output.dependencies
+      ..add(input.packageRoot.resolve('shaders/core/clouds.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/focus.glsl'))
+      ..add(input.packageRoot.resolve('shaders/core/fog.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/frame.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/instance.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/lighting.glsl'))
@@ -24,7 +26,11 @@ void main(List<String> args) async {
       ..add(input.packageRoot.resolve('shaders/core/motion.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/scene_depth.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/shadows.glsl'))
+      ..add(input.packageRoot.resolve('shaders/core/sky_map.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/srgb.glsl'))
-      ..add(input.packageRoot.resolve('shaders/core/view_space.glsl'));
+      ..add(input.packageRoot.resolve('shaders/core/sway.glsl'))
+      ..add(input.packageRoot.resolve('shaders/core/view_space.glsl'))
+      ..add(input.packageRoot.resolve('shaders/core/water.glsl'))
+      ..add(input.packageRoot.resolve('shaders/core/weather.glsl'));
   });
 }

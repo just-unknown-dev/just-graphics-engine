@@ -140,6 +140,7 @@ abstract final class CookedModel {
             'ds': m.doubleSided,
             'ul': m.unlit,
             'uvm': m.uvMode.name,
+            if (m.glowsAtNight) 'gn': true,
             'lay': m.layered,
             'lt': [
               m.layerTiling.$1,
@@ -433,6 +434,7 @@ abstract final class CookedModel {
               doubleSided: m['ds'] as bool,
               unlit: m['ul'] as bool,
               uvMode: UvMode.values.byName(m['uvm'] as String),
+              glowsAtNight: m['gn'] as bool? ?? false,
               layered: m['lay'] as bool,
               layerTiling: switch (nums(m['lt'])) {
                 [final a, final b, final c, final d] => (a, b, c, d),

@@ -13,6 +13,8 @@
 // World axes are the engine's: +Y is down, so "up" is -Y.
 
 #include "shaders/core/frame.glsl"
+#include "shaders/core/fog.glsl"
+#include "shaders/core/weather.glsl"
 
 #include "shaders/core/lights.glsl"
 #include "shaders/core/shadows.glsl"
@@ -185,24 +187,10 @@ float contact_shade() {
   return weight > 1e-3 ? pow(max(sum / weight, 1e-3), frame.look.z) : 1.0;
 }
 
-// The light leaving a surface of [base] colour facing [n] at v_world toward
-// the camera: the sun and the lights (their shadows too), and the ambient.
-// [off] is the way off the surface, without its bumps.
-vec3 shade(vec3 base, vec3 n, vec3 off, float metallic, float roughness, float occlusion) {
-  vec3 diffuse_color = base * (1.0 - metallic);
-  vec3 f0 = mix(vec3(0.04), base, metallic);
-  vec3 v = normalize(frame.camera_position.xyz - v_world);
-  float view_depth = dot(v_world - frame.camera_position.xyz, frame.camera_forward.xyz);
-
+// What the point and spot lights that reach v_world, [view_depth] along
+// the view, add to a surface.
+vec3 other_lights(Surface surface, float view_depth) {
   vec3 color = vec3(0.0);
-  if (frame.sun_direction.w > 0.5) {
-    vec3 l = -normalize(frame.sun_direction.xyz);
-    if (dot(n, l) > 0.0) {
-      color += brdf(n, v, l, frame.sun_color.rgb * sun_visibility(v_world, off, view_depth),
-                    diffuse_color, f0, roughness);
-    }
-  }
-  Surface surface = Surface(n, off, v, diffuse_color, f0, roughness);
   int count = int(lights.count.x);
   for (int i = 0; i < MAX_LIGHTS; i++) {
     if (i >= count) break;
@@ -223,6 +211,28 @@ vec3 shade(vec3 base, vec3 n, vec3 off, float metallic, float roughness, float o
                         light_texel(light + 3), surface);
     }
   }
+  return color;
+}
+
+// The light leaving a surface of [base] colour facing [n] at v_world toward
+// the camera: the sun and the lights (their shadows too), and the ambient.
+// [off] is the way off the surface, without its bumps.
+vec3 shade(vec3 base, vec3 n, vec3 off, float metallic, float roughness, float occlusion) {
+  wetten(base, n, roughness, off, metallic);
+  vec3 diffuse_color = base * (1.0 - metallic);
+  vec3 f0 = mix(vec3(0.04), base, metallic);
+  vec3 v = normalize(frame.camera_position.xyz - v_world);
+  float view_depth = dot(v_world - frame.camera_position.xyz, frame.camera_forward.xyz);
+
+  vec3 color = vec3(0.0);
+  if (frame.sun_direction.w > 0.5) {
+    vec3 l = -normalize(frame.sun_direction.xyz);
+    if (dot(n, l) > 0.0) {
+      float open = sun_visibility(v_world, off, view_depth) * cloud_light(v_world);
+      color += brdf(n, v, l, frame.sun_color.rgb * open, diffuse_color, f0, roughness);
+    }
+  }
+  color += other_lights(Surface(n, off, v, diffuse_color, f0, roughness), view_depth);
 
   float n_dot_v = clamp(dot(n, v), 0.0, 1.0);
   vec3 irradiance = frame.ibl.z > 0.5 ? sh_irradiance(n) : hemisphere(n);
@@ -250,11 +260,22 @@ float surface_alpha() {
 // [color] at v_world with the frame's fog over it, as written: linear HDR,
 // or tonemapped sRGB where the target is not HDR.
 vec4 finish(vec3 color, float alpha) {
-  // Distance fog: exponential beyond its start.
   if (frame.fog.a > 0.0) {
-    float d = max(distance(v_world, frame.camera_position.xyz) - frame.fog_params.x, 0.0);
-    color = mix(color, frame.fog.rgb, 1.0 - exp(-frame.fog.a * d));
+    color = mix(color, fog_color(normalize(v_world - frame.camera_position.xyz)), fog_share(v_world));
   }
   if (frame.options.y > 0.5) color = to_srgb(aces(color * frame.options.x));
+  return vec4(color, alpha);
+}
+
+// The same for something seen through: [color] is what it adds, over
+// 1 - [alpha] of what lies behind it (premultiplied), and so is what this
+// gives.
+vec4 finish_over(vec3 color, float alpha) {
+  if (frame.fog.a > 0.0) {
+    color = mix(color, fog_color(normalize(v_world - frame.camera_position.xyz)) * alpha, fog_share(v_world));
+  }
+  if (frame.options.y > 0.5) {
+    color = to_srgb(aces(color / max(alpha, 1e-3) * frame.options.x)) * alpha;
+  }
   return vec4(color, alpha);
 }

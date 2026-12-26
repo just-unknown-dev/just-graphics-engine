@@ -22,6 +22,8 @@ extension _PostProcess on Renderer3D {
         contactShade.enabled &&
         viewMode == Render3DViewMode.lit) {
       _contactPass(commands, view, past, drawn);
+    } else if (past != null && _world.waterSeen) {
+      _sceneDepthForWater(commands, past, drawn);
     }
     final velocity = past == null || !past.known
         ? null

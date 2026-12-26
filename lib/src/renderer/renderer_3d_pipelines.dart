@@ -247,6 +247,19 @@ const GpuVertexLayout _particleLayout = GpuVertexLayout([
   ),
 ]);
 
+/// Rain: a drop's strip, then where each drop starts.
+const GpuVertexLayout _rainLayout = GpuVertexLayout([
+  GpuVertexBufferLayout(
+    stride: 8,
+    attributes: [GpuVertexAttribute('position', GpuVertexFormat.float2, 0)],
+  ),
+  GpuVertexBufferLayout(
+    stride: 16,
+    perInstance: true,
+    attributes: [GpuVertexAttribute('seed', GpuVertexFormat.float4, 0)],
+  ),
+]);
+
 /// Projected decals: a box's 36 corners (the unit cube, −0.5..0.5), then
 /// one decal per instance ([kProjectedDecalFloats] floats, see
 /// [ProjectedDecal3D.writeInto]).
@@ -567,6 +580,34 @@ abstract final class Renderer3DPipelines {
     layout: _velocitySkinnedLayout,
   );
 
+  /// The sky as the air makes it, all round.
+  static const skyView = PipelineSpec(
+    'FullscreenVertex',
+    'SkyViewFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// How far off what the scene shows is, kept for the next frame's water.
+  static const sceneDepth = PipelineSpec(
+    'FullscreenVertex',
+    'SceneDepthFragment',
+    layout: _fullscreenLayout,
+  );
+
+  /// Rain and snow: a strip a drop.
+  static const rain = PipelineSpec(
+    'RainVertex',
+    'RainFragment',
+    layout: _rainLayout,
+  );
+
+  /// Water: a sheet of points its vertex shader lays over it.
+  static const water = PipelineSpec(
+    'WaterVertex',
+    'WaterFragment',
+    layout: _fullscreenLayout,
+  );
+
   /// All of them.
   static const all = [
     lit,
@@ -603,5 +644,9 @@ abstract final class Renderer3DPipelines {
     exposure,
     velocity,
     velocitySkinned,
+    skyView,
+    sceneDepth,
+    rain,
+    water,
   ];
 }

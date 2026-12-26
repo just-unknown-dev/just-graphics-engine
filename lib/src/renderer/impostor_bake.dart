@@ -258,30 +258,10 @@ extension _Impostors on Renderer3D {
       ..setPipeline(pipeline)
       ..setUniforms('Frame', b.frame)
       ..setUniforms('Lights', b.lights)
-      ..setTexture(
-        'shadow_texture',
-        b.shadowMap,
-        sampler: GpuSampler.nearestClamp,
-      )
-      ..setTexture(
-        'light_shadow_texture',
-        b.lightShadowMap,
-        sampler: GpuSampler.nearestClamp,
-      )
-      ..setTexture('light_data', b.lightData, sampler: GpuSampler.nearestClamp)
-      ..setTexture(
-        'contact_texture',
-        b.contact,
-        sampler: GpuSampler.nearestClamp,
-      )
-      ..setTexture(
-        'environment_texture',
-        b.environment,
-        sampler: GpuSampler.linearClamp,
-      )
       ..setDepth(compare: GpuCompare.greater)
       ..setBlend(GpuBlend.off)
       ..setCull(GpuCull.none);
+    _bindScene(pass, b);
     final block = pipeline.uniformBlock('Impostor')!;
     final debug = lod.debugView;
     GpuImpostor? bound;

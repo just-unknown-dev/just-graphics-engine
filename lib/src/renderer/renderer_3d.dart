@@ -6,9 +6,11 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:just_dart/just_dart.dart';
 import 'package:meta/meta.dart' show internal;
 
+import '../assets/atmosphere.dart';
 import '../assets/model_data.dart';
 import '../assets/decal_atlas.dart';
 import '../assets/particle_atlas.dart';
+import '../assets/world_noise.dart';
 import '../gpu/gl_context_gate.dart';
 import '../gpu/gpu.dart';
 import '../gpu/read_back.dart';
@@ -31,6 +33,8 @@ import 'render_3d_view.dart';
 import 'renderer_3d_pipelines.dart';
 import 'skinning.dart';
 import 'sun_shadows.dart';
+import 'water.dart';
+import 'world_settings.dart';
 
 part 'batch_draws.dart';
 part 'draw_lists.dart';
@@ -50,6 +54,7 @@ part 'projected_decal_pass.dart';
 part 'shadow_pass.dart';
 part 'velocity_pass.dart';
 part 'view_past.dart';
+part 'world_pass.dart';
 
 /// How the renderer draws the scene: as it looks, flat-lit to read shapes
 /// by, or as lines only.
@@ -583,6 +588,11 @@ final class Renderer3D {
   final List<List<_BatchDraw>> _faceBatches = [];
   final Vector3 _way = Vector3.zero();
   final Aabb3 _reachBox = Aabb3();
+  // The sky and the weather.
+  final _WorldState _world = _WorldState();
+  WindSettings3D _wind = WindSettings3D();
+  final Aabb3 _waterBox = Aabb3();
+  final Float64List _skyKey = Float64List(16);
   final List<GpuTexture> _bloomLevels = [];
   int _cascades = 0;
   final _DrawQueue _opaque = _DrawQueue();
@@ -796,6 +806,20 @@ final class Renderer3D {
     );
   }
 
+  /// The air of [Environment.atmosphere], once it has been worked out
+  /// ([prepareWorld], or a moment after a frame first asks for it): for the
+  /// light it lets through.
+  AtmosphereTables? get air => _world.air;
+
+  /// Makes now what a sky of air ([Environment.atmosphere], as [haze] says),
+  /// clouds, puddles and water are drawn from, rather than when a frame
+  /// first wants them: until then the gradient sky is drawn, without
+  /// clouds. Made on other isolates, a quarter of a second or so.
+  Future<void> prepareWorld({double haze = 1}) => Future.wait([
+    if (_hdr && _world.air?.haze != haze) _makeAir(haze),
+    if (_world.sky == null) _makeNoise(),
+  ]);
+
   /// Makes the built-in decals' textures now, rather than when the first
   /// decal's material asks.
   void warmDecals() => decalTextures();
@@ -875,6 +899,8 @@ final class Renderer3D {
     _bakePendingImpostors();
     _engineViewProjection.setProduct(view.projection, view.view);
     _frustum.setFromViewProjection(_engineViewProjection);
+    _wind = scene.environment.wind;
+    _beginWorld(scene, view);
     final past = _beginPast(scene, view, surface);
     if (frame == null || frame != _movesOf) _movesFrame++;
     _movesOf = frame;
@@ -911,6 +937,8 @@ final class Renderer3D {
     GpuSurfaceFrame? target;
     GpuCommands? commands;
     try {
+      commands = device.commands();
+      _prepareWorld(commands, scene, view);
       final frameUniforms = device.frameData(
         _frameBlock(
           scene,
@@ -922,7 +950,6 @@ final class Renderer3D {
       );
       final lightUniforms = device.frameData(_lightsBlock());
       target = surface.acquire();
-      commands = device.commands();
       _record(
         commands,
         target,
@@ -1098,11 +1125,13 @@ final class Renderer3D {
       if (projected) _drawProjectedDecals(pass, sceneDepth!);
     }
     if (env.sky) _drawSky(pass, scene, view, toDisplay: !hdr);
+    if (filled) _drawWaters(pass, scene, view, bindings);
     if (filled && _transparent.isNotEmpty) {
       _drawList(pass, _transparent, bindings, transparent: true);
     }
     if (filled) {
       _drawParticles(pass, scene, frameUniforms, soft ? sceneDepth : null);
+      _drawPrecipitation(pass, scene, view, frameUniforms);
     }
     // First-person hands over it all, through their own lens, their depth
     // in the nearest sliver of the range: the world never covers them.
@@ -1177,6 +1206,16 @@ final class Renderer3D {
         'environment_texture',
         env.map?.texture ?? defaults.blackCube,
         sampler: GpuSampler.linearClamp,
+      )
+      ..setTexture(
+        'sky_view',
+        _world.skyView ?? defaults.black,
+        sampler: _allRound,
+      )
+      ..setTexture(
+        'sky_noise',
+        _world.sky ?? defaults.black,
+        sampler: GpuSampler.linearRepeat,
       )
       ..setVertexBuffer(0, _fullscreen.view())
       ..setDepth(write: false, compare: GpuCompare.greaterEqual)

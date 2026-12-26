@@ -111,7 +111,7 @@ extension _ShadowPass on Renderer3D {
 
   /// The instances casting into [fit]'s shadow map, into [casters]:
   /// visible casters inside its box (what the scene's index finds there)
-  /// at least [least] metres big, by pipeline, then (masked casters)
+  /// at least [least] metres big, not skinned ones unless [posed], by pipeline, then (masked casters)
   /// material, then mesh, so each run is one draw.
   void _collectCasters(
     Render3DScene scene,
@@ -120,12 +120,14 @@ extension _ShadowPass on Renderer3D {
     ShadowFit fit,
     _DrawQueue casters, {
     double least = 0,
+    bool posed = true,
   }) {
     casters.clear();
     // Hands drawn through their own lens would cast from where the world's
     // lens never puts them: they are not in the index.
     void visit(MeshInstance instance, int _, bool inside) {
       if (!instance.visible || !instance.castShadows) return;
+      if (!posed && _skinned(instance)) return;
       // its HLOD cluster's proxy casts for it
       if (instance.hlodFrame == _lodFrame && instance.hlodHidden) return;
       final alpha = instance.material.data.alphaMode;
@@ -331,7 +333,8 @@ extension _ShadowPass on Renderer3D {
 
   /// Draws [casters] and [batchCasters] into [pass], seen through
   /// [viewProjection], each fragment's depth in its red channel: clip z in
-  /// a shadow map, or metres along [view] ([shadow] false, reversed depth).
+  /// a shadow map, or metres along [view] ([shadow] false, reversed depth);
+  /// or its dot with [written].
   void _drawCasters(
     GpuPass pass,
     GpuTexture? joints,
@@ -346,18 +349,11 @@ extension _ShadowPass on Renderer3D {
       'Shadow',
     )!;
     final row = (view ?? viewProjection).storage;
-    final shadowUniforms = device.frameData(
-      (_writers.of(block)
-            ..matrix4(block.offsetOf('light_view_projection')!, viewProjection)
-            ..vec4(
-              block.offsetOf('depth')!,
-              row[2],
-              row[6],
-              row[10],
-              row[14],
-            ))
-          .bytes,
-    );
+    final w = _writers.of(block)
+      ..matrix4(block.offsetOf('light_view_projection')!, viewProjection)
+      ..vec4(block.offsetOf('depth')!, row[2], row[6], row[10], row[14]);
+    _writeWind(w, block.offsetOf('wind')!, _wind);
+    final shadowUniforms = device.frameData(w.bytes);
     void counted() {
       stats.drawCalls += 1;
       if (shadow) {

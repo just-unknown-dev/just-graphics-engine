@@ -18,18 +18,8 @@ uniform sampler2D source;
 
 out vec4 frag_color;
 
-void main() {
-  vec4 here = texture(source, v_texcoord);
-  float depth = coded_depth(here.a);
-  vec2 before = uv_before(v_texcoord, depth, ivec2(v_texcoord * blur.size.xy));
-  vec2 way = (v_texcoord - before) * blur.options.x;
-  vec2 square = way * vec2(blur.options.z, 1.0);
-  float l = length(square);
-  if (before.x < -0.5 || depth < DEPTH_HELD || l < 0.0008) {
-    frag_color = here;
-    return;
-  }
-  way *= min(1.0, blur.options.y / l);
+// [here], smeared along [way].
+vec4 smeared(vec4 here, vec2 way) {
   float noise = pixel_noise(gl_FragCoord.xy) - 0.5;
   vec3 sum = here.rgb;
   float weight = 1.0;
@@ -42,5 +32,16 @@ void main() {
     sum += s.rgb * w;
     weight += w;
   }
-  frag_color = vec4(sum / weight, here.a);
+  return vec4(sum / weight, here.a);
+}
+
+void main() {
+  vec4 here = texture(source, v_texcoord);
+  float depth = coded_depth(here.a);
+  vec2 before = uv_before(v_texcoord, depth, ivec2(v_texcoord * blur.size.xy));
+  vec2 way = (v_texcoord - before) * blur.options.x;
+  float l = length(way * vec2(blur.options.z, 1.0));
+  // No return in main: Direct3D's compiler can crash on one.
+  bool still = before.x < -0.5 || depth < DEPTH_HELD || l < 0.0008;
+  frag_color = still ? here : smeared(here, way * min(1.0, blur.options.y / max(l, 1e-6)));
 }

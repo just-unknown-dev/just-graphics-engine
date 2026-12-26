@@ -28,9 +28,11 @@ uniform Frame {
                                // w: the widest blur, metres
   vec4 shadow_fade;            // x: the view depth shadows start to fade at, y: 1 / metres of fading
   vec4 fog;                    // rgb: colour (linear); a: density per metre (0 = none)
-  vec4 fog_params;             // x: where fog starts, metres from the camera
+  vec4 fog_params;             // x: where fog starts, metres from the camera; y: how fast it thins upward, per metre
+                               // (0: even), z: the world y it is as thick as fog.a at, w: how the sun shows in it
   vec4 camera_forward;         // xyz; w: its dot with a point (w 1) is how far along the view it is
-  vec4 ibl;                    // x: reflection strength (0 = the hemisphere), y: blurriest level, z: 1 = SH diffuse
+  vec4 ibl;                    // x: reflection strength (0 = the hemisphere), y: blurriest level, z: 1 = SH diffuse,
+                               // w: the brightness of sky_view.frag's picture (0: there is none)
   vec4 sh[9];                  // diffuse light as spherical harmonics, rgb each
   mat4 previous_view_projection;  // the frame before's (engine clip space, y down)
   vec4 previous_forward;       // its camera_forward
@@ -38,6 +40,16 @@ uniform Frame {
                                // (scene_depth.glsl), 2 that it is held before the camera;
                                // y: added to the textures' level; z: how strong contact shade is (0: none)
   vec4 clip_plane;             // a slice: xyz its normal, w how far; nothing beyond it is drawn (xyz 0: none)
+  // The weather (clouds.glsl, weather.glsl, sway.glsl).
+  vec4 clouds;                 // the layer: xy added, z per metre, w its threshold (1 or more: none)
+  vec4 cloud_shadow;           // x: how high it is over world y 0, y: how soft its edges are, z: how dark its shadows are
+  vec4 wet;                    // x: how wet surfaces are, y: the share of level ground under puddles,
+                               // z: how much of what glows by night glows, w: 1 when cover_map is known
+  vec4 cover_map;              // xy: the corner (world x, z) of the map of what lies under something, z: 1 / its metres across,
+                               // w: the world y its 0 stands for (its 1: COVER_DEEP further down, or nothing there)
+  vec4 wind;                   // xz: the way it blows times how strong it is, y: seconds, w: how gusty it is
 } frame;
+
+const float COVER_DEEP = 440.0;
 
 #endif

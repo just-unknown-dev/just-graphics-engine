@@ -25,7 +25,7 @@ out vec4 v_before;
 out float v_depth;
 
 void main() {
-  vec4 world = mat4(model_0, model_1, model_2, model_3) * vec4(position, 1.0);
+  vec4 world = mat4(vec4(model_0.xyz, 0.0), model_1, model_2, model_3) * vec4(position, 1.0);
   vec4 was = mat4(before_0, before_1, before_2, before_3) * vec4(position, 1.0);
   gl_Position = velocity.view_projection * world;
   v_now = velocity.now * world;

@@ -15,12 +15,12 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
     'Material': _material,
   },
   'ShadowVertex': {'Shadow': _shadow},
-  'ShadowSkinnedVertex': {'Shadow': _shadow},
-  'ShadowSkinnedUniformVertex': {'Shadow': _shadow, 'Skin': _skin},
+  'ShadowSkinnedVertex': {'Shadow': _shadowSkinned},
+  'ShadowSkinnedUniformVertex': {'Shadow': _shadowSkinned, 'Skin': _skin},
   'ShadowFragment': const {},
   'ShadowMaskedVertex': {'Shadow': _shadow},
-  'ShadowSkinnedMaskedVertex': {'Shadow': _shadow},
-  'ShadowSkinnedUniformMaskedVertex': {'Shadow': _shadow, 'Skin': _skin},
+  'ShadowSkinnedMaskedVertex': {'Shadow': _shadowSkinned},
+  'ShadowSkinnedUniformMaskedVertex': {'Shadow': _shadowSkinned, 'Skin': _skin},
   'ShadowMaskedFragment': {
     'ShadowMask': const NullUniformBlock('ShadowMask', 32, {
       'uv_transform': 0,
@@ -30,7 +30,7 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
   'FarFragment': const {},
   'FullscreenVertex': const {},
   'SkyFragment': {
-    'Sky': const NullUniformBlock('Sky', 192, {
+    'Sky': const NullUniformBlock('Sky', 384, {
       'inverse_view_projection': 0,
       'camera_position': 64,
       'zenith': 80,
@@ -39,6 +39,18 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
       'options': 128,
       'fog': 144,
       'skybox': 160,
+      'fog_shape': 176,
+      'sun': 192,
+      'sun_light': 208,
+      'moon': 224,
+      'moon_light': 240,
+      'night': 256,
+      'star_turn': 272,
+      'clouds': 288,
+      'cloud_shape': 304,
+      'cloud_sun': 320,
+      'cloud_way': 336,
+      'cloud_sky': 352,
     }),
   },
   'TonemapFragment': {
@@ -124,7 +136,44 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
       'speed': 16,
     }),
   },
+  'SkyViewFragment': {
+    'SkyView': const NullUniformBlock('SkyView', 64, {
+      'sun': 0,
+      'sun_light': 16,
+      'moon': 32,
+      'moon_light': 48,
+    }),
+  },
+  'SceneDepthFragment': const {},
+  'RainVertex': {
+    'Frame': _frame,
+    'Rain': const NullUniformBlock('Rain', 64, {
+      'box': 0,
+      'moved': 16,
+      'way': 32,
+      'color': 48,
+    }),
+  },
+  'RainFragment': {
+    'Frame': _frame,
+    'Drops': const NullUniformBlock('Drops', 16, {'options': 0}),
+  },
+  'WaterVertex': {'Frame': _frame, 'Water': _water},
+  'WaterFragment': {'Frame': _frame, 'Lights': _lights, 'Water': _water},
 };
+
+const _water = NullUniformBlock('Water', 384, {
+  'place': 0,
+  'shape': 16,
+  'waves': 32,
+  'motion': 160,
+  'body': 288,
+  'foam': 304,
+  'foam_shape': 320,
+  'ripples': 336,
+  'drift': 352,
+  'options': 368,
+});
 
 const _motion = NullUniformBlock('Motion', 128, {
   'lens': 0,
@@ -161,7 +210,7 @@ const _particles = NullUniformBlock('Particles', 48, {
   'options': 32,
 });
 
-const _frame = NullUniformBlock('Frame', 896, {
+const _frame = NullUniformBlock('Frame', 960, {
   'view_projection': 0,
   'camera_position': 64,
   'sun_direction': 80,
@@ -187,9 +236,21 @@ const _frame = NullUniformBlock('Frame', 896, {
   'previous_forward': 816,
   'look': 832,
   'clip_plane': 848,
+  'clouds': 864,
+  'cloud_shadow': 880,
+  'wet': 896,
+  'cover_map': 912,
+  'wind': 928,
 });
 
 const _shadow = NullUniformBlock('Shadow', 128, {
+  'light_view_projection': 0,
+  'depth': 64,
+  'wind': 80,
+});
+
+// A skinned mesh does not sway.
+const _shadowSkinned = NullUniformBlock('Shadow', 128, {
   'light_view_projection': 0,
   'depth': 64,
 });

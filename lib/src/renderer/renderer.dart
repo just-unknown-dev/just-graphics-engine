@@ -33,3 +33,5 @@ export 'scene_3d_view.dart';
 export 'skinning.dart';
 export 'still_instances.dart';
 export 'sun_shadows.dart';
+export 'water.dart';
+export 'world_settings.dart';

@@ -118,6 +118,7 @@ extension _Past on Renderer3D {
         !(temporal.enabled ||
             contactShade.enabled ||
             finish.autoExposure ||
+            _world.waterSeen ||
             finish.motionBlur > 0)) {
       _pasts[surface] = null;
       return null;

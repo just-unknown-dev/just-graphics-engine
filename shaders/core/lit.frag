@@ -28,7 +28,7 @@ uniform Material {
   vec4 uv_rotation;    // x: rotation; y: 1 = the colour map (layered: layer 1) holds sRGB
                        // the GPU samples undecoded; z: the same for the emissive map;
                        // w: for layers 2-4
-  vec4 layers;         // layered: each layer's repeats per metre
+  vec4 layers;         // layered: each layer's repeats per metre; else x: 1 = its emissive glows by night only
 } material;
 
 uniform sampler2D base_color_texture;
@@ -157,7 +157,7 @@ void main() {
   if (!layered) {
     vec3 e = texture(emissive_texture, uv, frame.look.y).rgb;
     if (material.uv_rotation.z > 0.5) e = srgb_to_linear(e);
-    color += e * material.emissive.rgb;
+    color += e * material.emissive.rgb * mix(1.0, frame.wet.z, material.layers.x);
   }
 
   float alpha = alpha_mode > 1.5 ? base.a : surface_alpha();

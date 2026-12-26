@@ -7,6 +7,7 @@
 library;
 
 export 'animation_clip.dart';
+export 'atmosphere.dart';
 export 'cooked_model.dart';
 export 'decal_atlas.dart';
 export 'environment_map_data.dart';
@@ -26,3 +27,4 @@ export 'radiance_hdr.dart';
 export 'shape_3d_mesh.dart';
 export 'skeleton_topology.dart';
 export 'texture_decode.dart' hide halveImage;
+export 'world_noise.dart';

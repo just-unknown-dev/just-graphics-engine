@@ -43,6 +43,7 @@
 
 ### Changed
 
+* `Render3DView.viewmodelDepth` is 0.1, from 0.001: with the depth kept reversed, a thinner slice drew first-person hands in patches of what lies under them.
 * **Breaking**: `ImageData.levels` and what `buildMips` gives are `LevelImage`s: call `unpacked()` for pixels.
 * Cooked models are written in format 5. Those in format 4 are still read and need no cooking again.
 * A mesh's vertices take half the memory on the GPU: 32 bytes each in place of 64, and 16 for the joints and weights in place of 32. Positions and texture coordinates are exact, normals within a fiftieth of a degree. `ModelData` holds them as before.

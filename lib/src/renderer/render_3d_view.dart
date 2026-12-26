@@ -20,8 +20,13 @@ final class Render3DView {
 
   /// The share of the depth range (0..1) [MeshLayer.viewmodel] instances
   /// are drawn into, nearest first. World geometry closer than that is
-  /// only what sits right at [projection]'s near plane.
-  static const double viewmodelDepth = 0.001;
+  /// only what sits right at [projection]'s near plane (within 0.56 cm of
+  /// one 5 cm away).
+  ///
+  /// The depth is kept reversed, so this share of it is where the buffer's
+  /// numbers are coarsest: a thinner slice cannot tell a finger from the
+  /// grip under it.
+  static const double viewmodelDepth = 0.1;
 
   /// Where the camera is.
   final Vector3 cameraPosition = Vector3.zero();

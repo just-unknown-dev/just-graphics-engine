@@ -412,8 +412,8 @@ void main() {
       expect(renderer.stats.instances, 0, reason: 'nothing in the main pass');
     });
 
-    test("the hands' depth is squeezed into the nearest sliver", () {
-      expect(Render3DView.viewmodelDepth, lessThan(0.01));
+    test("the hands' depth is squeezed into the nearest share", () {
+      expect(Render3DView.viewmodelDepth, lessThan(0.2));
       final hand = Matrix4.identity()
         ..setPerspectiveYDown(math.pi / 3, 1, 0.01, 10);
       final s = hand.storage;
@@ -425,6 +425,14 @@ void main() {
         // Clip z and w of the point (0, 0, z) on the lens's axis.
         final depth = (s[10] * z + s[14]) / (s[11] * z + s[15]);
         expect(depth, inInclusiveRange(0, k));
+      }
+      // Reversed, as the renderer writes it, in a buffer's 32-bit floats:
+      // what is a millimetre apart at arm's length is told apart.
+      double written(double z) =>
+          (Float32List(1)..[0] = 1 - (s[10] * z + s[14]) / (s[11] * z + s[15]))[0];
+      const step = 1 / (1 << 24);
+      for (final z in const [0.2, 0.5, 0.9]) {
+        expect((written(z) - written(z + 0.001)) / step, greaterThan(10));
       }
     });
   });

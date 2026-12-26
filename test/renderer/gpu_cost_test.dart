@@ -8,6 +8,7 @@ import 'package:just_dart/just_dart.dart';
 import 'package:just_graphics_engine/assets.dart';
 import 'package:just_graphics_engine/gpu.dart';
 import 'package:just_graphics_engine/renderer.dart';
+import 'package:just_graphics_engine/testing.dart';
 
 final class _Heard implements RenderTrace {
   final List<String> names = [];
@@ -25,6 +26,7 @@ final class _Heard implements RenderTrace {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final skip = gpuUnavailableReason();
 
   test('a picture is taken apart, and put back as it was', () async {
     final renderer = await Renderer3D.create(createGpuDevice()!);
@@ -114,5 +116,5 @@ void main() {
         'Submit',
       ]),
     );
-  });
+  }, skip: skip);
 }

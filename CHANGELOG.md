@@ -22,7 +22,7 @@
 * `Renderer3D.post` and `Render3DView.post` (`PostSettings3D`): exposure that adapts, white balance, lift, gamma and gain, contrast, saturation, a lookup table, depth of field, motion blur, vignette and grain. All neutral by default. `PostSettings3D.blend` mixes two.
 * The world outdoors, all off by default and on Vulkan, OpenGL ES and WebGL 2 alike:
   * `Environment.atmosphere` (`AtmosphereSettings`): the sky as air makes it of a sun's and a moon's light, with stars. `Renderer3D.prepareWorld` works its tables out ahead; `AtmosphereTables` gives the sunlight at the ground and an environment map.
-  * `Environment.clouds` (`CloudSettings3D`): clouds, high wisps, and their shadows on the land.
+  * `Environment.clouds` (`CloudSettings3D`): clouds, rounded and shaded underneath, darker where they are thicker; high wisps; and their shadows on the land.
   * `Environment.fogThinning`, `fogBase` and `fogSun`: fog that lies low, and glows toward the sun.
   * `Environment.wind` (`WindSettings3D`), with `MeshInstance.sway` and `InstanceBatch.sway`: grass and trees lean, and so do their shadows.
   * `Environment.precipitation` (`PrecipitationSettings`): rain and snow, not under roofs. `wetness` and `puddles`: wet ground, dry under them.

@@ -222,6 +222,42 @@ void main() {
     skip: skip,
   );
 
+  test('clouds that cover the sky are not one flat grey underneath', () async {
+    final scene = outdoors(0.8, turn: -1.2);
+    final clouds = scene.environment.clouds;
+    final view = look(Vector3(0, -0.6, 1), width: 384, height: 216);
+    for (final (density, steps) in [(1.6, 12), (1.6, 5), (2.6, 12)]) {
+      clouds
+        ..cover = 0.95
+        ..density = density
+        ..steps = steps;
+      final p = await draw(scene, view);
+      keep('overcast_${density}_$steps', p);
+      // Squares of 12 pixels, over the haze: what is finer isn't its shape.
+      final light = <double>[];
+      var red = 0.0, blue = 0.0;
+      for (var y = 0; y < 120; y += 12) {
+        for (var x = 0; x < 384; x += 12) {
+          var sum = 0.0;
+          for (var j = 0; j < 12; j += 2) {
+            for (var i = 0; i < 12; i += 2) {
+              final c = p.at(x + i, y + j);
+              sum += c[1];
+              red += c[0];
+              blue += c[2];
+            }
+          }
+          light.add(sum / 36);
+        }
+      }
+      light.sort();
+      final dark = light[light.length ~/ 10];
+      final bright = light[light.length * 9 ~/ 10];
+      expect(bright / dark, greaterThan(1.2), reason: '$density, $steps steps');
+      expect(blue, greaterThan(red), reason: 'the light under them is cool');
+    }
+  }, skip: skip);
+
   test('fog lies low where it thins upward', () async {
     final scene = outdoors(0.6, turn: 2.6)
       ..addModel(block, box(Vector3(0, 0.5, 60), Vector3(300, 1, 300)))

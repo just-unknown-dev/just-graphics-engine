@@ -98,6 +98,26 @@ vec3 moon_disc(vec3 dir, out float cover) {
   return sky.moon_light.rgb * (lit * (0.55 + 0.45 * seas) + 0.012);
 }
 
+// How much more cloud than none there has to be for some of it to be at
+// [h], from the layer's underside (0) to its top (1): lumps narrow as they
+// rise, and round off below.
+float cloud_shape(float h) {
+  float below = max(1.0 - h * 4.5, 0.0);
+  return 0.32 * h * h + 0.11 * below * below;
+}
+
+// What a way through the cloud meets on average, 0 to 1, where the cloud
+// goes evenly from [a] to [b] over its edge, and is whole at [soft]: with
+// so much between two reads known, their steps don't show.
+float cloud_between(float a, float b, float soft) {
+  vec2 d = vec2(a, b);
+  vec2 whole = max(d - soft, 0.0);
+  vec2 sum = max(d, 0.0);
+  sum = (sum * sum - whole * whole) / (2.0 * soft);
+  float far = b - a;
+  return abs(far) < 1e-3 ? clamp((a + b) * 0.5 / soft, 0.0, 1.0) : clamp((sum.y - sum.x) / far, 0.0, 1.0);
+}
+
 // Lays the clouds over [color] along [dir].
 vec3 clouded(vec3 color, vec3 dir, float up) {
   // High wisps first, far behind.
@@ -136,26 +156,54 @@ vec3 clouded(vec3 color, vec3 dir, float up) {
   // Steps begun elsewhere in every pixel show no layers.
   float start = 0.25 + 0.5 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec2 to_sun = sky.cloud_way.xz / max(-sky.cloud_way.y, 0.25) * deep * 0.35;
+  vec4 place = sky.clouds;
+  float density = sky.cloud_shape.w;
+  // What light the sky gives them has some of the blue behind them.
+  float grey = dot(sky.cloud_sky.rgb, vec3(0.2126, 0.7152, 0.0722));
+  vec3 behind = min(color / max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-4), vec3(3.0));
+  vec3 from_sky = mix(sky.cloud_sky.rgb, behind * grey, 0.35);
+  vec2 at = sky.camera_position.xz + across * t0;
+  vec2 along = across * (deep * slant);
+  float h = 0.0;
+  float over = textureLod(sky_noise, at * place.z + place.xy, level).r - place.w;
+  float before = over - cloud_shape(0.0);
   for (int i = 0; i < 16; i++) {
-    if (i >= steps || left < 0.03) break;
-    float h = (float(i) + start) / float(steps);
-    vec2 at = sky.camera_position.xz + across * (t0 + deep * h * slant);
-    vec4 place = sky.clouds;
-    place.w += 0.32 * h * h;
-    float n = cloud_at(at, place, soft, level);
+    if (i >= steps || left < 0.06) break;
+    float next = min((float(i) + start) / (float(steps) - 0.5), 1.0);
+    vec2 there = at + along * next;
+    float now = textureLod(sky_noise, there * place.z + place.xy, level).r - place.w - cloud_shape(next);
+    float n = cloud_between(before, now, soft);
+    float mid = (h + next) * 0.5;
+    float part = next - h;
+    before = now;
+    h = next;
     if (n <= 0.0) continue;
+    vec2 here = at + along * mid;
     // Its edges frayed.
-    float frayed = textureLod(sky_noise, at * place.z * 5.3 + place.xy * 6.0, level + 1.0).g;
+    // Not the same all the way up, or its lumps would be columns.
+    vec2 wind = abs(fract(mid * 1.4 + vec2(0.0, 0.25)) - 0.5);
+    vec2 fine = here * place.z * 5.3 + place.xy * 6.0 + wind * 0.2;
+    float frayed = textureLod(sky_noise, fine, level + 1.0).g;
     n = clamp(n - (1.0 - frayed) * 0.45 * (1.0 - n), 0.0, 1.0);
-    float thick = n * sky.cloud_shape.w * slant / float(steps);
-    float taken = 1.0 - exp(-thick * 5.0);
-    float toward = cloud_at(at + to_sun * (1.0 - h), place, soft, level + 0.5);
-    // Less light the more cloud lies between, a rim of it left.
-    float sunny = exp(-(toward * (1.0 - h) * 2.2 + n * 0.7) * sky.cloud_shape.w) + 0.14;
-    vec3 light = sky.cloud_sun.rgb * (sunny * ahead * 0.75) +
-                 sky.cloud_sky.rgb * (0.45 + 0.55 * h);
+    float taken = 1.0 - exp(-n * density * slant * part * 7.0);
+    // How much cloud the sun's light comes through to here: as deep as it
+    // is heaped, with lumps.
+    float heaped = textureLod(sky_noise, (here + to_sun * (1.0 - mid)) * place.z + place.xy, level + 0.5).r - place.w;
+    heaped = max(heaped + (frayed - 0.5) * 0.30, 0.0);
+    float top = min(sqrt(heaped / 0.32), 1.0);
+    float through = max(top - mid, 0.0) * (0.55 + 1.4 * heaped) * (0.88 + 0.24 * frayed) * density;
+    // Straight through, and what is thrown about in it.
+    vec3 passed = exp(-through * vec3(3.0, 1.9, 0.7));
+    float sunny = 0.90 * ahead * passed.x + 0.36 * passed.y + 0.10 / (1.0 + through);
+    float open = (0.34 + 0.66 * mid) * (0.42 + 0.58 * passed.z);
+    vec3 light = sky.cloud_sun.rgb * sunny + from_sky * open;
     sum += light * taken * left;
     left *= 1.0 - taken;
+  }
+  // What is all but solid is.
+  if (left < 0.06) {
+    sum /= 1.0 - left;
+    left = 0.0;
   }
   // Far ones go into the air before them.
   float haze = exp(-t0 / 60000.0) * fade;

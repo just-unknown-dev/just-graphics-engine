@@ -229,6 +229,9 @@ final class Environment {
   /// How wet surfaces under the open sky are, 0..1: darker, and shining.
   double wetness = 0;
 
+  /// The drops, trails and splashes on what is wet, close to the camera.
+  final SurfaceRainSettings surfaceRain = SurfaceRainSettings();
+
   /// The share of level ground that stands under puddles, 0..1, where it is
   /// wet.
   double puddles = 0;

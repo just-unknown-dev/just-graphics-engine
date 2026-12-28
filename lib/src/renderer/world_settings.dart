@@ -132,6 +132,33 @@ final class PrecipitationSettings {
   double brightness = 1;
 }
 
+/// What rain does on the surfaces it falls on, over whatever materials they
+/// have: drops standing on what is smooth (a car's paint, glass, metal),
+/// drops running down what is steep, rings on puddles and wet ground, and
+/// splashes. A moving thing takes its drops along.
+///
+/// It shows where surfaces are wet ([Environment.wetness]). Drops run, hit
+/// and splash while it rains ([PrecipitationSettings.amount], not for snow);
+/// those that stand stay until it is dry. All of it moves with
+/// [WindSettings3D.time].
+final class SurfaceRainSettings {
+  /// How many drops stand on what is smooth, 0 (none) to 1.
+  double drops = 1;
+
+  /// How many run down walls, windows and the sides of cars, 0 (none) to 1.
+  double runs = 1;
+
+  /// How much shows where drops hit: rings and splashes, 0 (none) to 1.
+  double splashes = 1;
+
+  /// How big it is all drawn, of its own size.
+  double size = 1;
+
+  /// How far from the camera it is drawn, metres: 0 for none of it. Past a
+  /// few metres most drops are smaller than a pixel. A phone's 10.
+  double reach = 25;
+}
+
 /// What this sky makes of the light: for the scene's sun and its
 /// surroundings.
 extension AtmosphereLight on AtmosphereSettings {

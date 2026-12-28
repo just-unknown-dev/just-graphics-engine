@@ -48,6 +48,10 @@ uniform Frame {
   vec4 cover_map;              // xy: the corner (world x, z) of the map of what lies under something, z: 1 / its metres across,
                                // w: the world y its 0 stands for (its 1: COVER_DEEP further down, or nothing there)
   vec4 wind;                   // xz: the way it blows times how strong it is, y: seconds, w: how gusty it is
+  // Rain on surfaces (surface_rain.glsl).
+  vec4 rain;                   // x: how many drops stand on what is smooth, y: how many run down, z: how hard it
+                               // rains (0: snow, or none), w: how much shows where drops hit
+  vec4 rain_shape;             // x: how big it is all drawn, of its own size, y: how far off it is seen, metres
 } frame;
 
 const float COVER_DEEP = 440.0;

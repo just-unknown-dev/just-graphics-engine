@@ -158,6 +158,15 @@ final Map<String, Map<String, NullUniformBlock>> rendererNullShaders = {
     'Frame': _frame,
     'Drops': const NullUniformBlock('Drops', 16, {'options': 0}),
   },
+  'SplashVertex': {
+    'Frame': _frame,
+    'Splash': const NullUniformBlock('Splash', 48, {
+      'box': 0,
+      'moved': 16,
+      'color': 32,
+    }),
+  },
+  'SplashFragment': {'Frame': _frame},
   'WaterVertex': {'Frame': _frame, 'Water': _water},
   'WaterFragment': {'Frame': _frame, 'Lights': _lights, 'Water': _water},
 };
@@ -210,7 +219,7 @@ const _particles = NullUniformBlock('Particles', 48, {
   'options': 32,
 });
 
-const _frame = NullUniformBlock('Frame', 960, {
+const _frame = NullUniformBlock('Frame', 1024, {
   'view_projection': 0,
   'camera_position': 64,
   'sun_direction': 80,
@@ -241,6 +250,8 @@ const _frame = NullUniformBlock('Frame', 960, {
   'wet': 896,
   'cover_map': 912,
   'wind': 928,
+  'rain': 944,
+  'rain_shape': 960,
 });
 
 const _shadow = NullUniformBlock('Shadow', 128, {

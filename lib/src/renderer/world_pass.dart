@@ -206,6 +206,22 @@ extension _WorldPass on Renderer3D {
         world.coverAt.y - _coverAbove,
       );
     _writeWind(w, at('wind'), env.wind);
+    final rain = env.surfaceRain, falling = env.precipitation;
+    w
+      ..vec4(
+        at('rain'),
+        rain.drops.clamp(0.0, 1.0),
+        rain.runs.clamp(0.0, 1.0),
+        falling.snow ? 0 : falling.amount.clamp(0.0, 1.0),
+        rain.splashes.clamp(0.0, 1.0),
+      )
+      ..vec4(
+        at('rain_shape'),
+        rain.size.clamp(0.1, 10.0),
+        math.max(rain.reach, 0),
+        0,
+        0,
+      );
   }
 
   void _writeWind(UniformWriter w, int at, WindSettings3D wind) => w.vec4(
@@ -371,6 +387,10 @@ extension _WorldPass on Renderer3D {
       world.coverCasters,
       least: 0.3,
       posed: false,
+      // The map is kept a while: a car passing would leave its roof there.
+      rested: 60,
+      // Ground seldom casts a shadow, but rain lands on it.
+      ground: true,
     );
     _collectBatchCasters(scene, index, view, fit, world.coverBatches);
     final map = world.cover ??= device.createTexture(
@@ -400,6 +420,102 @@ extension _WorldPass on Renderer3D {
     world.coverKnown = true;
   }
 
+  /// A drop's strip, and seeds for [count] drops or more.
+  void _makeDrops(PrecipitationSettings falling, int count) {
+    final world = _world;
+    world.drop ??= device.createBuffer(
+      Float32List.fromList([
+        -1, 0, 1, 0, 1, 1, //
+        -1, 0, 1, 1, -1, 1,
+      ]).buffer.asByteData(),
+    );
+    if (world.seedCount >= count) return;
+    final random = math.Random(11);
+    final seeds = Float32List(falling.most.clamp(count, 60000) * 4);
+    for (var i = 0; i < seeds.length; i++) {
+      seeds[i] = random.nextDouble();
+    }
+    world
+      ..seeds = device.createBuffer(seeds.buffer.asByteData())
+      ..seedCount = seeds.length ~/ 4;
+  }
+
+  /// The light drops falling [bright] times as brightly as what lights them
+  /// give.
+  (double, double, double) _dropLight(Render3DScene scene, double bright) {
+    final (r, g, b) = _lightAbove(scene.environment);
+    final sun = scene.sun, lit = sun.enabled ? 0.06 * sun.intensity : 0.0;
+    return (
+      (r + lit * sun.color.$1) * bright,
+      (g + lit * sun.color.$2) * bright,
+      (b + lit * sun.color.$3) * bright,
+    );
+  }
+
+  /// What rain throws up where it hits, close to the camera.
+  void _drawSplashes(
+    GpuPass pass,
+    Render3DScene scene,
+    Render3DView view,
+    GpuBufferView frame,
+  ) {
+    final env = scene.environment, falling = env.precipitation;
+    final world = _world, rain = env.surfaceRain;
+    // Without the map of what rain falls on there is nowhere to put them.
+    if (falling.snow || world.above != null || !world.coverKnown) return;
+    final amount = falling.amount.clamp(0.0, 1.0);
+    final shown = rain.splashes.clamp(0.0, 1.0);
+    final reach = math.min(rain.reach, 14.0);
+    if (reach <= 0) return;
+    // As many a square metre whatever the reach.
+    final near = reach / 14;
+    final count =
+        (falling.most.clamp(0, 60000) * 0.6 * amount * shown * near * near)
+            .round();
+    if (count == 0) return;
+    _makeDrops(falling, count);
+    final wide = reach * 2;
+    final eye = view.cameraPosition, origin = scene.origin;
+    final pipeline = _pipelines[Renderer3DPipelines.splash];
+    final block = pipeline.uniformBlock('Splash')!;
+    final (r, g, b) = _dropLight(scene, falling.brightness * 2.4);
+    final w = _writers.of(block)
+      ..vec4(
+        block.offsetOf('box')!,
+        wide,
+        0.07 * rain.size.clamp(0.1, 10.0),
+        3.6,
+        reach,
+      )
+      ..vec4(
+        block.offsetOf('moved')!,
+        ((eye.x + origin.x) / wide) % 1.0,
+        ((eye.z + origin.z) / wide) % 1.0,
+        0,
+        0,
+      )
+      ..vec4(block.offsetOf('color')!, r, g, b, 0.8);
+    pass
+      ..setPipeline(pipeline)
+      ..setUniforms('Frame', frame)
+      ..setUniforms('Splash', device.frameData(w.bytes))
+      ..setTexture(
+        'cover_texture',
+        world.cover!,
+        sampler: GpuSampler.nearestClamp,
+        vertexStage: true,
+      )
+      ..setVertexBuffer(0, world.drop!.view())
+      ..setVertexBuffer(1, world.seeds!.view())
+      ..setDepth(write: false, compare: GpuCompare.greater)
+      ..setCull(GpuCull.none)
+      ..setBlend(GpuBlend.premultiplied)
+      ..draw(6, instances: count);
+    stats
+      ..drawCalls += 1
+      ..splashes += count;
+  }
+
   /// Rain or snow over the scene.
   void _drawPrecipitation(
     GpuPass pass,
@@ -413,22 +529,7 @@ extension _WorldPass on Renderer3D {
     if (amount <= 0 || world.above != null) return;
     final count = (falling.most.clamp(0, 60000) * amount).round();
     if (count == 0) return;
-    final drop = world.drop ??= device.createBuffer(
-      Float32List.fromList([
-        -1, 0, 1, 0, 1, 1, //
-        -1, 0, 1, 1, -1, 1,
-      ]).buffer.asByteData(),
-    );
-    if (world.seedCount < count) {
-      final random = math.Random(11);
-      final seeds = Float32List(falling.most.clamp(count, 60000) * 4);
-      for (var i = 0; i < seeds.length; i++) {
-        seeds[i] = random.nextDouble();
-      }
-      world
-        ..seeds = device.createBuffer(seeds.buffer.asByteData())
-        ..seedCount = seeds.length ~/ 4;
-    }
+    _makeDrops(falling, count);
     final snow = falling.snow;
     final wind = env.wind;
     final fall = _way
@@ -453,9 +554,10 @@ extension _WorldPass on Renderer3D {
         ((fallen - eye) / box) % 1.0;
     final pipeline = _pipelines[Renderer3DPipelines.rain];
     final block = pipeline.uniformBlock('Rain')!;
-    final (r, g, b) = _lightAbove(env);
-    final bright = falling.brightness * (snow ? 1.6 : 2.2);
-    final sun = scene.sun, lit = sun.enabled ? 0.06 * sun.intensity : 0.0;
+    final (r, g, b) = _dropLight(
+      scene,
+      falling.brightness * (snow ? 1.6 : 2.2),
+    );
     const streak = 0.055;
     final w = _writers.of(block)
       ..vec4(block.offsetOf('box')!, wide, high, wide, snow ? 0.026 : 0.0045)
@@ -473,13 +575,7 @@ extension _WorldPass on Renderer3D {
         fall.z * streak,
         snow ? 1 : 0,
       )
-      ..vec4(
-        block.offsetOf('color')!,
-        (r + lit * sun.color.$1) * bright,
-        (g + lit * sun.color.$2) * bright,
-        (b + lit * sun.color.$3) * bright,
-        snow ? 0.9 : 0.42,
-      );
+      ..vec4(block.offsetOf('color')!, r, g, b, snow ? 0.9 : 0.42);
     final drops = pipeline.uniformBlock('Drops')!;
     final uniforms = device.frameData(w.bytes);
     final options = _writers.of(drops)
@@ -495,7 +591,7 @@ extension _WorldPass on Renderer3D {
         sampler: GpuSampler.nearestClamp,
         vertexStage: true,
       )
-      ..setVertexBuffer(0, drop.view())
+      ..setVertexBuffer(0, world.drop!.view())
       ..setVertexBuffer(1, world.seeds!.view())
       ..setDepth(write: false, compare: GpuCompare.greater)
       ..setCull(GpuCull.none)

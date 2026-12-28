@@ -111,7 +111,8 @@ extension _ShadowPass on Renderer3D {
 
   /// The instances casting into [fit]'s shadow map, into [casters]:
   /// visible casters inside its box (what the scene's index finds there)
-  /// at least [least] metres big, not skinned ones unless [posed], by pipeline, then (masked casters)
+  /// at least [least] metres big, not skinned ones unless [posed] nor what
+  /// moved within the last [rested] frames, by pipeline, then (masked casters)
   /// material, then mesh, so each run is one draw.
   void _collectCasters(
     Render3DScene scene,
@@ -121,13 +122,20 @@ extension _ShadowPass on Renderer3D {
     _DrawQueue casters, {
     double least = 0,
     bool posed = true,
+    int rested = 0,
+    bool ground = false,
   }) {
     casters.clear();
     // Hands drawn through their own lens would cast from where the world's
     // lens never puts them: they are not in the index.
     void visit(MeshInstance instance, int _, bool inside) {
-      if (!instance.visible || !instance.castShadows) return;
+      if (!instance.visible) return;
+      if (!instance.castShadows &&
+          !(ground && _liesBelow(instance.bounds, view.cameraPosition.y))) {
+        return;
+      }
       if (!posed && _skinned(instance)) return;
+      if (_lodFrame - instance.indexMoved < rested) return;
       // its HLOD cluster's proxy casts for it
       if (instance.hlodFrame == _lodFrame && instance.hlodHidden) return;
       final alpha = instance.material.data.alphaMode;
@@ -169,6 +177,14 @@ extension _ShadowPass on Renderer3D {
     scene.stills.queryFrustum(fit.frustum, visit);
     casters.sortByKey();
     stats.shadowCasters += casters.length;
+  }
+
+  /// Whether what fills [bounds] is ground to an eye at [height] (down): it
+  /// lies flat and reaches below it. A dome of sky and a ceiling are not.
+  static bool _liesBelow(Aabb3 bounds, double height) {
+    final a = bounds.min, b = bounds.max;
+    final wide = math.min(b.x - a.x, b.z - a.z);
+    return b.y > height && b.y - a.y <= wide * 0.25;
   }
 
   GpuPipeline _shadowPipeline({required bool skinned, required bool masked}) {

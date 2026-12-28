@@ -1,4 +1,5 @@
 @Tags(['gpu'])
+@Timeout(Duration(minutes: 2)) // drawn in software, most of one
 library;
 
 // What the parts of a picture cost, found by leaving them out: every part

@@ -383,6 +383,169 @@ void main() {
     expect(wet, greaterThan(500), reason: 'it still rains');
   }, skip: skip);
 
+  /// How many pixels of [a] and [b] differ by more than [by].
+  int differ(RgbaPixels a, RgbaPixels b, {int by = 6}) {
+    var n = 0;
+    for (var y = 0; y < a.height; y++) {
+      for (var x = 0; x < a.width; x++) {
+        final p = a.at(x, y), q = b.at(x, y);
+        if ((p[0] - q[0]).abs() > by || (p[2] - q[2]).abs() > by) n++;
+      }
+    }
+    return n;
+  }
+
+  /// A wall of [roughness] at [x], two metres before the eye, in the rain.
+  Render3DScene wall(double roughness, {double x = 0}) {
+    final scene = outdoors(0.5, turn: -1.2);
+    final paint = renderer.uploader.material(
+      Material3DData(
+        baseColor: (0.12, 0.2, 0.4, 1),
+        metallic: 0,
+        roughness: roughness,
+      ),
+    );
+    for (final i in scene.addModel(
+      block,
+      box(Vector3(x, -1.5, 3), Vector3(3, 3, 1)),
+    )) {
+      i.material = paint;
+    }
+    scene.environment
+      ..wetness = 1
+      ..precipitation.amount = 1
+      ..precipitation.most = 0
+      ..wind.time = 9;
+    return scene;
+  }
+
+  test('drops stand on what is smooth and run down any wall', () async {
+    final view = look(Vector3(0, 0, 1), from: Vector3(0, -1.5, 0.9));
+    for (final (name, roughness) in [('smooth', 0.2), ('rough', 0.95)]) {
+      final scene = wall(roughness);
+      final rain = scene.environment.surfaceRain;
+      final wet = await draw(scene, view);
+      rain.reach = 0;
+      final plain = await draw(scene, view);
+      keep('drops_$name', wet);
+      keep('drops_${name}_none', plain);
+      expect(differ(wet, plain), greaterThan(700), reason: name);
+      rain
+        ..reach = 25
+        ..runs = 0;
+      final standing = await draw(scene, view);
+      expect(
+        differ(standing, plain),
+        name == 'smooth' ? greaterThan(250) : lessThan(20),
+        reason: 'drops stand on what is smooth alone ($name)',
+      );
+      rain
+        ..runs = 1
+        ..drops = 0;
+      final running = await draw(scene, view);
+      expect(differ(running, plain), greaterThan(300), reason: name);
+      // They run while it rains, and there are none on what is dry.
+      scene.environment.precipitation.amount = 0;
+      expect(differ(await draw(scene, view), plain), lessThan(20));
+      rain.drops = 1;
+      scene.environment.wetness = 0;
+      final dry = await draw(scene, view);
+      rain.reach = 0;
+      expect(differ(await draw(scene, view), dry), 0);
+    }
+  }, skip: skip);
+
+  test('what moves takes its drops along', () async {
+    Future<RgbaPixels> at(double x, {double reach = 25}) {
+      final scene = wall(0.2, x: x);
+      scene.environment
+        ..sky = false
+        ..surfaceRain.reach = reach;
+      return draw(scene, look(Vector3(0, 0, 1), from: Vector3(x, -1.5, 0.9)));
+    }
+
+    final here = await at(0), there = await at(7.37);
+    expect(differ(here, await at(0, reach: 0)), greaterThan(700));
+    expect(differ(here, there, by: 12), lessThan(120));
+  }, skip: skip);
+
+  test('rain splashes on what lies open, and rings its puddles', () async {
+    final scene = porch();
+    final env = scene.environment
+      ..wetness = 1
+      ..puddles = 0.6;
+    final open = look(Vector3(0, 0.75, 1), from: Vector3(3, -1.6, 3));
+    void run(int frame) => env.wind.time += 1 / 60;
+    env.surfaceRain
+      ..drops = 0
+      ..runs = 0;
+    env.precipitation.amount = 1;
+    env.precipitation.brightness = 0;
+    final rings = await draw(scene, open, frames: 3, move: run);
+    keep('splash_rings', rings);
+    expect(renderer.stats.splashes, 5400);
+    env.surfaceRain.splashes = 0;
+    final still = await draw(scene, open);
+    expect(renderer.stats.splashes, 0);
+    expect(differ(rings, still), greaterThan(300));
+    env.surfaceRain.splashes = 1;
+    env.precipitation.snow = true;
+    await draw(scene, open);
+    expect(renderer.stats.splashes, 0);
+  }, skip: skip);
+
+  test('rain splashes on ground that casts no shadow', () async {
+    final scene = porch();
+    for (final i in scene.instances) {
+      if (i.bounds.max.x - i.bounds.min.x > 30) i.castShadows = false;
+    }
+    final env = scene.environment..wetness = 1;
+    env.precipitation.amount = 1;
+    final open = look(Vector3(0, 0.75, 1), from: Vector3(3, -1.6, 3));
+    // The same rain falls in both; only one of them hits anything.
+    Future<RgbaPixels> hit(double splashes) {
+      env.surfaceRain.splashes = splashes;
+      return draw(scene, open);
+    }
+
+    final with_ = await hit(1);
+    keep('splash_ground', with_);
+    env.surfaceRain.reach = 0;
+    final without = await hit(0);
+    expect(differ(with_, without, by: 20), greaterThan(60));
+  }, skip: skip);
+
+  test('what drives past leaves no dry patch in the rain', () async {
+    final scene = porch();
+    final env = scene.environment..wetness = 1;
+    env.surfaceRain.reach = 0;
+    final view = look(Vector3(0, 0.45, 1), from: Vector3(2, -2.6, 1.5));
+    final spot = Vector3(2, 0, 6);
+    final wet = at(await draw(scene, view), view, spot)[0];
+    // A roof over it, on the move whenever the map of what lies under
+    // something is drawn; then gone.
+    final van = scene.addModel(
+      block,
+      box(Vector3(2, -2, 6), Vector3(3, 0.2, 3)),
+    );
+    await draw(
+      scene,
+      view,
+      frames: 130,
+      move: (i) {
+        for (final part in van) {
+          part.setWorld(
+            box(Vector3(2 + 0.02 * (i % 20), -2, 6), Vector3(3, 0.2, 3)),
+          );
+        }
+      },
+    );
+    for (final part in van) {
+      part.setWorld(box(Vector3(40, -2, 6), Vector3(3, 0.2, 3)));
+    }
+    expect(at(await draw(scene, view), view, spot)[0], closeTo(wet, 3));
+  }, skip: skip);
+
   test('water mirrors the sky, shows its bed where it is shallow', () async {
     final scene = outdoors(0.6, turn: 1.1);
     // A beach: ground sloping under the water to the right.

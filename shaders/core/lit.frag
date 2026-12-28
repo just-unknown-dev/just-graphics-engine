@@ -14,6 +14,7 @@ in vec4 v_tangent;
 in vec2 v_texcoord;
 in vec4 v_color;
 flat in float v_fade;
+flat in vec4 v_place;
 
 #include "shaders/core/lighting.glsl"
 #include "shaders/core/srgb.glsl"
@@ -151,6 +152,7 @@ void main() {
       roughness = clamp(material.params.y * mr.g, 0.089, 1.0);
       occlusion = mix(1.0, texture(occlusion_texture, uv, frame.look.y).r, material.params.w);
     }
+    rain_place = v_place;
     color = shade(base.rgb, n, face, metallic, roughness, occlusion);
   }
 
@@ -160,6 +162,6 @@ void main() {
     color += e * material.emissive.rgb * mix(1.0, frame.wet.z, material.layers.x);
   }
 
-  float alpha = alpha_mode > 1.5 ? base.a : surface_alpha();
+  float alpha = alpha_mode > 1.5 ? mix(base.a, 1.0, 0.5 * rain_drop) : surface_alpha();
   frag_color = finish(color, alpha);
 }

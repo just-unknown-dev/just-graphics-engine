@@ -28,6 +28,7 @@ void main(List<String> args) async {
       ..add(input.packageRoot.resolve('shaders/core/shadows.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/sky_map.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/srgb.glsl'))
+      ..add(input.packageRoot.resolve('shaders/core/surface_rain.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/sway.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/view_space.glsl'))
       ..add(input.packageRoot.resolve('shaders/core/water.glsl'))

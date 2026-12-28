@@ -592,6 +592,13 @@ abstract final class Renderer3DPipelines {
     layout: _rainLayout,
   );
 
+  /// Where rain hits: a strip a splash.
+  static const splash = PipelineSpec(
+    'SplashVertex',
+    'SplashFragment',
+    layout: _rainLayout,
+  );
+
   /// Water: a sheet of points its vertex shader lays over it.
   static const water = PipelineSpec(
     'WaterVertex',
@@ -638,6 +645,7 @@ abstract final class Renderer3DPipelines {
     skyView,
     sceneDepth,
     rain,
+    splash,
     water,
   ];
 }

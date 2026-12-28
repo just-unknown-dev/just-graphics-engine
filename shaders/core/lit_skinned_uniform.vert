@@ -32,6 +32,8 @@ out vec4 v_color;
 // A level of detail's screen-door fade (normal_0.w): above 0 fading in,
 // below 0 fading out, 0 whole.
 flat out float v_fade;
+// Where rain on it is kept (instance_place).
+flat out vec4 v_place;
 
 #include "shaders/core/instance.glsl"
 
@@ -71,4 +73,5 @@ void main() {
   v_texcoord = texcoord;
   v_color = vec4(color.rgb * instance_tint(normal_1.w), color.a);
   v_fade = normal_0.w;
+  v_place = instance_place(model);
 }

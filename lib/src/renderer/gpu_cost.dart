@@ -285,6 +285,15 @@ List<_Part> _partsOf(
         },
       ),
     if (scene.waters.isNotEmpty) ('Water', () => emptied(scene.waters)),
+    if (env.wetness > 0 && env.surfaceRain.reach > 0)
+      (
+        'Rain on surfaces',
+        () {
+          final reach = env.surfaceRain.reach;
+          env.surfaceRain.reach = 0;
+          return () => env.surfaceRain.reach = reach;
+        },
+      ),
     if (scene.particles.isNotEmpty ||
         scene.ribbons.isNotEmpty ||
         scene.particleMeshes.isNotEmpty)

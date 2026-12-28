@@ -24,3 +24,19 @@ vec2 instance_uv(float metres, vec2 own, vec3 p, vec3 n, mat4 model) {
   if (abs(n.y) >= 0.9) return n.y < 0.0 ? vec2(p.x, -p.z) : vec2(-p.x, -p.z);
   return vec2(p.z * n.x - p.x * n.z, p.y);
 }
+
+// Where what lies on an instance is kept: its place (xyz), and its turn
+// about the upright (w), told by the axis of its own that lies most level,
+// so a wheel that spins does not turn it.
+vec4 instance_place(mat4 model) {
+  vec3 x = model[0].xyz / max(length(model[0].xyz), 1e-6);
+  vec3 z = model[2].xyz / max(length(model[2].xyz), 1e-6);
+  vec2 way = x.xz;
+  if (abs(z.y) < 0.5) {
+    // The same way, whichever axis tells it.
+    vec2 other = vec2(z.z, -z.x);
+    if (dot(way, other) < 0.0) way = -way;
+    if (abs(z.y) < abs(x.y) - 0.2) way = other;
+  }
+  return vec4(model[3].xyz, atan(way.y, way.x + 1e-6));
+}

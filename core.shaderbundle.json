@@ -191,6 +191,14 @@
         "type": "fragment",
         "file": "shaders/core/rain.frag"
     },
+    "SplashVertex": {
+        "type": "vertex",
+        "file": "shaders/core/splash.vert"
+    },
+    "SplashFragment": {
+        "type": "fragment",
+        "file": "shaders/core/splash.frag"
+    },
     "WaterVertex": {
         "type": "vertex",
         "file": "shaders/core/water.vert"

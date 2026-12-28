@@ -54,11 +54,14 @@ extension _SceneIndexing on Renderer3D {
         instance
           ..indexProxy = tree.insert(instance.bounds, instance)
           ..indexOwner = tree
-          ..indexRevision = instance.boundsRevision;
+          ..indexRevision = instance.boundsRevision
+          ..indexMoved = -1000;
+        _notePlace(scene, instance);
         index.indexed.add(instance);
       } else if (instance.indexRevision != instance.boundsRevision) {
         tree.move(instance.indexProxy, instance.bounds);
         instance.indexRevision = instance.boundsRevision;
+        if (_notePlace(scene, instance)) instance.indexMoved = frame;
       }
       if (!instance.visible) continue;
       if (!instance.shadowOnly) drawable++;
@@ -86,6 +89,21 @@ extension _SceneIndexing on Renderer3D {
     }
     indexed.length = kept;
     return drawable;
+  }
+
+  /// Takes down where [instance] is, if that is more than a centimetre from
+  /// where it was: whether it is. Moving [scene]'s origin moves nothing.
+  bool _notePlace(Render3DScene scene, MeshInstance instance) {
+    final m = instance.world.storage, origin = scene.origin;
+    final x = m[12] + origin.x, y = m[13] + origin.y, z = m[14] + origin.z;
+    final dx = x - instance.indexX, dy = y - instance.indexY;
+    final dz = z - instance.indexZ;
+    if (dx * dx + dy * dy + dz * dz < 1e-4) return false;
+    instance
+      ..indexX = x
+      ..indexY = y
+      ..indexZ = z;
+    return true;
   }
 
   /// Brings [index]'s batches up to date with [scene]'s for frame [frame].

@@ -26,6 +26,7 @@
   * `Environment.fogThinning`, `fogBase` and `fogSun`: fog that lies low, and glows toward the sun.
   * `Environment.wind` (`WindSettings3D`), with `MeshInstance.sway` and `InstanceBatch.sway`: grass and trees lean, and so do their shadows.
   * `Environment.precipitation` (`PrecipitationSettings`): rain and snow, not under roofs. `wetness` and `puddles`: wet ground, dry under them.
+  * `Environment.surfaceRain` (`SurfaceRainSettings`): rain on what it falls on, over whatever materials a scene has, with no change to them. Drops stand on what is smooth (a car's paint, glass, metal) and run down walls, windows and the sides of cars; rings show on puddles and wet ground; splashes jump up where rain hits. What moves takes its drops along. On wherever it is wet, out to `reach` metres from the camera (25; 0 turns it off, 10 suits a phone); `drops`, `runs`, `splashes` and `size` set how much and how big. `stats.splashes`.
   * `Render3DScene.waters` (`WaterSurface`, `WaterWave`): water with waves, reflections, foam, a view under it, and `heightAt` for what floats.
   * `Material3DData.glowsAtNight` and `Environment.night`: windows and lamps lit by night. A glTF material asks for it with the custom property `glowsAtNight`.
   * `InstanceBatch.thinFrom`: fewer of a batch's copies the further it is.

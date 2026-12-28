@@ -151,6 +151,9 @@ final class Render3DStats {
   /// Particles drawn.
   int particles = 0;
 
+  /// Splashes of rain drawn.
+  int splashes = 0;
+
   /// Decal meshes drawn.
   int decals = 0;
 
@@ -1180,6 +1183,7 @@ final class Renderer3D {
     }
     if (filled) {
       _drawParticles(pass, scene, frameUniforms, soft ? sceneDepth : null);
+      _drawSplashes(pass, scene, view, frameUniforms);
       _drawPrecipitation(pass, scene, view, frameUniforms);
     }
     // First-person hands over it all, through their own lens, their depth
@@ -1295,6 +1299,7 @@ final class Renderer3D {
       ..shadowCascades = 0
       ..joints = 0
       ..particles = 0
+      ..splashes = 0
       ..ribbonTriangles = 0
       ..depthDrawCalls = 0
       ..decals = 0

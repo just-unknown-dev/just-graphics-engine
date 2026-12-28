@@ -254,6 +254,22 @@ final class MeshInstance {
   @internal
   int indexStamp = -1;
 
+  /// The frame that index last found it had moved.
+  @internal
+  int indexMoved = -1000;
+
+  /// Where it was then, in the true world.
+  @internal
+  double indexX = 0;
+
+  /// Down.
+  @internal
+  double indexY = 0;
+
+  /// The third axis.
+  @internal
+  double indexZ = 0;
+
   /// The [Render3DScene.stills] it is in, or null.
   @internal
   StillInstances? stillOwner;

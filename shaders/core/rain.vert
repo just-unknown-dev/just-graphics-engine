@@ -19,6 +19,11 @@ uniform Rain {
 
 uniform sampler2D cover_texture;
 
+// Nearer than this, metres, a streak is drawn no bigger than one this far
+// off, and fainter: at its own size, one right before the eye is a long
+// white line.
+const float NEAR = 6.0;
+
 out vec2 v_shape;
 out vec4 v_color;
 out vec3 v_world;
@@ -34,9 +39,12 @@ void main() {
   vec3 world = frame.camera_position.xyz + local;
   float away = length(local);
   vec3 toward = local / max(away, 1e-3);
+  // How big a streak is drawn, of its own size.
+  float size = min(away / NEAR, 1.0);
   // Fading in from the box's edge, and out right before the eye.
   vec3 edge = abs(local) / (0.5 * rain.box.xyz);
-  float seen = (1.0 - smoothstep(0.75, 1.0, max(edge.x, max(edge.y, edge.z)))) * smoothstep(0.4, 1.5, away);
+  float seen = (1.0 - smoothstep(0.75, 1.0, max(edge.x, max(edge.y, edge.z)))) *
+               (snow > 0.5 ? smoothstep(0.4, 1.5, away) : smoothstep(0.1, 1.0, size));
   if (frame.wet.w > 0.5) {
     vec2 uv = (world.xz - frame.cover_map.xy) * frame.cover_map.z;
     if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
@@ -51,6 +59,7 @@ void main() {
   // one), fainter for it.
   float width = rain.box.w * (0.7 + 0.6 * seed.w);
   float least = away * 0.0009;
+  if (snow < 0.5) width *= size;
   float drawn = max(width, least);
   if (snow > 0.5) {
     side = normalize(cross(toward, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
@@ -58,7 +67,7 @@ void main() {
     world += (side * position.x + over * (position.y * 2.0 - 1.0)) * drawn;
   } else {
     side = normalize(cross(toward, normalize(along)) + vec3(1e-4, 0.0, 0.0));
-    world += side * (position.x * drawn) - along * (position.y * (0.6 + 0.8 * seed.w));
+    world += side * (position.x * drawn) - along * (position.y * (0.6 + 0.8 * seed.w) * size);
   }
   gl_Position = seen > 0.0 ? frame.view_projection * vec4(world, 1.0) : vec4(0.0, 0.0, -2.0, 1.0);
   v_shape = position;

@@ -60,6 +60,8 @@
 * On Vulkan, a pass that asked to keep what its texture held (`GpuLoad.load`) got the first pass's start instead, so bloom's glow could lose its wider levels, or pick up garbage, on phones.
 * On Vulkan and Metal, texture data is sent to the GPU together, not in a submission for every mip level. A level's models could send hundreds at once, and on a Pixel 8 some of those loads hung the GPU.
 * `readPixels` (`testing.dart`), an impostor's smaller levels and the start-up check of sRGB decoding read a texture back as zeros on Android's OpenGL ES.
+* Raindrops near the camera were long, bright white lines. Nearer than 6 m a drop is now drawn no bigger than one that far off, and fainter the nearer it is. Rain farther off, and snow, are as they were.
+* Loading a big model with `ModelUploader.keepEdges` on (an editor, or a debug build of a game) could take minutes: `GpuPrimitive.edgesOf` is over a thousand times faster on models of 100,000 triangles, and gives the same edges in the same order.
 
 ## 0.2.0
 

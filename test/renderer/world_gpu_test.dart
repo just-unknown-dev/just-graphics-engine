@@ -358,6 +358,31 @@ void main() {
     expect(differs(snow, outsideDry), greaterThan(400));
   }, skip: skip);
 
+  test('a raindrop near the eye is no long line', () async {
+    // In still air streaks fall straight down the picture.
+    final scene = outdoors(0.5, turn: -1.2);
+    final env = scene.environment;
+    final view = look(Vector3(0, 0, 1), from: Vector3(0, -20, 0));
+    void run(int frame) => env.wind.time += 0.23;
+    final dry = await draw(scene, view);
+    env.precipitation.amount = 1;
+    var longest = 0, wet = 0;
+    for (var shot = 0; shot < 8; shot++) {
+      final rain = await draw(scene, view, move: run);
+      if (shot == 0) keep('rain_near', rain);
+      for (var x = 0; x < rain.width; x++) {
+        for (var y = 0, long = 0; y < rain.height; y++) {
+          final seen = (rain.at(x, y)[0] - dry.at(x, y)[0]).abs() > 12;
+          long = seen ? long + 1 : 0;
+          if (seen) wet++;
+          longest = math.max(longest, long);
+        }
+      }
+    }
+    expect(longest, lessThan(view.height / 5));
+    expect(wet, greaterThan(500), reason: 'it still rains');
+  }, skip: skip);
+
   test('water mirrors the sky, shows its bed where it is shallow', () async {
     final scene = outdoors(0.6, turn: 1.1);
     // A beach: ground sloping under the water to the right.

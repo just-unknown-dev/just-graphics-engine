@@ -1,4 +1,4 @@
-A 3D renderer for Flutter, built on `package:flutter_gpu`, Flutter's low-level GPU API powered by Impeller: glTF 2.0 models, physically based materials, lights and shadows, skinned animation and image-based light, drawn into any Flutter app. Made for Flutter 3.47 (3.47.1 or newer): see [Flutter versions](#flutter-versions).
+A 3D renderer for Flutter, built on `package:flutter_gpu`, Flutter's low-level GPU API powered by Impeller: glTF 2.0 models, physically based materials, lights and shadows, skinned animation and image-based light, drawn into any Flutter app. Made for Flutter 3.47 to 3.50 (3.47.1 or newer): see [Flutter versions](#flutter-versions).
 
 It stands alone, and it is also the 3D of [just_game_engine](https://pub.dev/packages/just_game_engine) (from its 2.0.0).
 
@@ -32,14 +32,14 @@ On unsupported platforms `Renderer3D.tryCreate` (and `createGpuDevice` beneath i
 
 ## Flutter versions
 
-Flutter GPU is still a preview: its API can change from one Flutter minor release to the next. So each release of this package is made for one Flutter minor series — **0.1.x for Flutter 3.47** (3.47.1 or newer; tested on 3.47.9). The package's own API changes only as semantic versioning says; a Flutter that changes Flutter GPU gets a release of this package made for it.
+Flutter GPU is still a preview: its API can change from one Flutter minor release to the next. So each release of this package is made for the Flutter versions it is tested on — **0.3.x for Flutter 3.47 to 3.50** (3.47.1 or newer; tested on 3.47.9 and 3.50.4). The package's own API changes only as semantic versioning says; a Flutter that changes Flutter GPU gets a release of this package made for it.
 
 A package can't stop pub from using it with a newer Flutter (pub ignores a dependency's Flutter upper bound), so pin Flutter in your app's own pubspec, where pub does enforce it (Dart 3.9 or newer):
 
 ```yaml
 environment:
   sdk: ^3.12.2
-  flutter: ">=3.47.1 <3.48.0"
+  flutter: ">=3.47.1 <3.51.0"
 ```
 
 Games made with [`just`](https://pub.dev/packages/just_core_cli) and just_game_engine get this, and the exact Flutter installed for them, without asking.

@@ -1,6 +1,6 @@
-## Unreleased
+## 0.3.0
 
-3D on the web, and on Android's OpenGL ES for the devices Impeller doesn't run Vulkan on.
+3D on the web, and on Android's OpenGL ES for the devices Impeller doesn't run Vulkan on. The world outdoors: a sky, clouds, fog, water, wind, rain and snow. Up to 256 lights, with shadows from lamps; a sharper, steadier picture; and textures and vertices in much less memory.
 
 ### Added
 

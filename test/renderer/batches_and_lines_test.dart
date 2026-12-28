@@ -34,6 +34,21 @@ PrimitiveData _square() {
   );
 }
 
+/// The triangles of a grid of [w] by [h] squares sharing their vertices.
+Uint32List _grid(int w, int h) {
+  final out = Uint32List(w * h * 6);
+  var i = 0;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final a = y * (w + 1) + x, below = a + w + 1;
+      for (final v in [a, a + 1, below, a + 1, below + 1, below]) {
+        out[i++] = v;
+      }
+    }
+  }
+  return out;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -67,6 +82,79 @@ void main() {
         reason: 'a square: four sides and a diagonal',
       );
       expect(GpuPrimitive.edgesOf([0, 1, 2]), [0, 1, 1, 2, 0, 2]);
+    });
+
+    test('the same ones, in the same order, as a plain set finds', () {
+      Uint32List plain(List<int> indices) {
+        final seen = <(int, int)>{};
+        for (var t = 0; t + 2 < indices.length; t += 3) {
+          for (var k = 0; k < 3; k++) {
+            final a = indices[t + k], b = indices[t + (k + 1) % 3];
+            seen.add((math.min(a, b), math.max(a, b)));
+          }
+        }
+        return Uint32List.fromList([
+          for (final (a, b) in seen) ...[a, b],
+        ]);
+      }
+
+      final random = math.Random(5);
+      for (final (what, indices) in [
+        ('nothing', const <int>[]),
+        ('less than a triangle', const [0, 1]),
+        ('a part of a triangle after one', const [2, 1, 0, 3, 4]),
+        ('corners that fall together', const [3, 3, 3, 1, 1, 2]),
+        ('a triangle twice, once turned over', const [4, 7, 9, 9, 7, 4]),
+        (
+          'a fan',
+          [
+            for (var i = 1; i < 2000; i++) ...[0, i, i + 1],
+          ],
+        ),
+        (
+          'a fan round its last vertex',
+          [
+            for (var i = 0; i < 2000; i++) ...[i, i + 1, 5000],
+          ],
+        ),
+        (
+          'few vertices, many triangles',
+          [for (var i = 0; i < 9000; i++) random.nextInt(40)],
+        ),
+        (
+          'vertices far apart',
+          [for (var i = 0; i < 9000; i++) random.nextInt(0xffffffff)],
+        ),
+        ('a grid', _grid(60, 40)),
+      ]) {
+        expect(GpuPrimitive.edgesOf(indices), plain(indices), reason: what);
+        expect(
+          GpuPrimitive.edgesOf(Uint32List.fromList(indices)),
+          plain(indices),
+          reason: '$what, typed',
+        );
+      }
+    });
+
+    test('of a big model at once', () {
+      // Houses' walls: squares that share no vertex. A set of packed
+      // numbers took minutes for as many.
+      const squares = 200000;
+      final walls = Uint32List(squares * 6);
+      for (var i = 0; i < squares; i++) {
+        for (final (k, corner) in const [0, 1, 2, 0, 2, 3].indexed) {
+          walls[i * 6 + k] = i * 4 + corner;
+        }
+      }
+      const w = 500, h = 400;
+      final clock = Stopwatch()..start();
+      expect(GpuPrimitive.edgesOf(walls).length, squares * 5 * 2);
+      expect(
+        GpuPrimitive.edgesOf(_grid(w, h)).length,
+        (w * (h + 1) + h * (w + 1) + w * h) * 2,
+      );
+      // About 0.1 s; the limit is for a busy computer.
+      expect(clock.elapsed, lessThan(const Duration(seconds: 5)));
     });
 
     test('kept only when the uploader is asked', () {

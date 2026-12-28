@@ -205,22 +205,44 @@ final class GpuPrimitive {
   /// How many indices [edges] holds: two per edge.
   final int edgeIndexCount;
 
-  /// The unique edges of the triangles in [indices], as index pairs.
+  /// The unique edges of the triangles in [indices], as index pairs: the
+  /// lower index first, in the order the triangles come to them.
+  ///
+  /// The edges found so far are looked up in chained buckets, in typed
+  /// arrays. A `Set` of both indices packed into one `int` took seconds for
+  /// 100,000 triangles: such numbers' hashes collide.
   static Uint32List edgesOf(List<int> indices) {
-    final seen = <int>{};
-    final out = <int>[];
-    for (var t = 0; t + 2 < indices.length; t += 3) {
+    final list = indices is Uint32List ? indices : Uint32List.fromList(indices);
+    final end = list.length - list.length % 3;
+    var bits = 4;
+    while (1 << bits < end >> 1) {
+      bits++;
+    }
+    final mask = (1 << bits) - 1;
+    // Edges are numbered from 1: 0 ends a chain.
+    final first = Int32List(mask + 1), next = Int32List(end + 1);
+    final out = Uint32List(end * 2);
+    var count = 0;
+    for (var t = 0; t < end; t += 3) {
       for (var k = 0; k < 3; k++) {
-        final a = indices[t + k], b = indices[t + (k + 1) % 3];
+        final a = list[t + k], b = list[k == 2 ? t : t + k + 1];
         final lo = a < b ? a : b, hi = a < b ? b : a;
-        if (seen.add(lo * 0x100000000 + hi)) {
-          out
-            ..add(lo)
-            ..add(hi);
+        // Vertices near each other fall into buckets near each other, and
+        // the high bits folded in keep apart those of evenly spaced ones.
+        final hash = lo * 31 + hi, bucket = (hash ^ (hash >> bits)) & mask;
+        var edge = first[bucket];
+        while (edge != 0 &&
+            (out[2 * edge - 2] != lo || out[2 * edge - 1] != hi)) {
+          edge = next[edge];
         }
+        if (edge != 0) continue;
+        out[2 * count] = lo;
+        out[2 * count + 1] = hi;
+        next[++count] = first[bucket];
+        first[bucket] = count;
       }
     }
-    return Uint32List.fromList(out);
+    return out.sublist(0, 2 * count);
   }
 }
 
